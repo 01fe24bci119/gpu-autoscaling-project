@@ -1,0 +1,13 @@
+trace,horizon,mode,target_coverage,uncalibrated_coverage,calibrated_coverage,mean_width_cpu,mean_width_gpu
+azure_like,slow_Lg_6s,static_conformal,0.95,1.0,1.0,53.246,6.443
+azure_like,slow_Lg_6s,adaptive_conformal,0.95,1.0,1.0,0.0,0.0
+azure_like,fast_Lc_2s,static_conformal,0.95,0.9928,1.0,653.545,222.866
+azure_like,fast_Lc_2s,adaptive_conformal,0.95,0.9928,0.9928,31.324,14.902
+burst,slow_Lg_6s,static_conformal,0.95,0.8284,0.8955,255.835,60.247
+burst,slow_Lg_6s,adaptive_conformal,0.95,0.8284,0.9776,299.979,72.089
+burst,fast_Lc_2s,static_conformal,0.95,0.8261,1.0,408.424,252.439
+burst,fast_Lc_2s,adaptive_conformal,0.95,0.8261,0.9783,210.659,130.559
+ramp,slow_Lg_6s,static_conformal,0.95,1.0,1.0,6.362,6.362
+ramp,slow_Lg_6s,adaptive_conformal,0.95,1.0,1.0,0.09,0.09
+ramp,fast_Lc_2s,static_conformal,0.95,1.0,1.0,58.286,81.503
+ramp,fast_Lc_2s,adaptive_conformal,0.95,1.0,1.0,17.336,24.229

@@ -1,0 +1,4 @@
+service,startup_s
+monolith_api,7.0
+cpu_preprocess_api (L_c),4.276
+gpu_server_api (L_g),5.794

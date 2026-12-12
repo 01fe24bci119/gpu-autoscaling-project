@@ -1,0 +1,256 @@
+"""Calibrated joint CPU-GPU demand forecaster (Quantile Regression + Conformal Calibration)."""
+
+import csv
+import os
+import numpy as np
+import torch
+import torch.nn as nn
+
+
+def build_features_and_targets(w_cpu: np.ndarray, w_gpu: np.ndarray, p_hr: np.ndarray, lag: int = 10, horizon: int = 6):
+    """Build supervised feature matrix X(t) and joint targets Y(t + horizon) = [w_cpu, w_gpu]."""
+    xs, ys, idxs = [], [], []
+    n = len(w_cpu)
+    for t in range(lag, n - horizon):
+        win_c = w_cpu[t - lag : t]
+        win_g = w_gpu[t - lag : t]
+        win_p = p_hr[t - lag : t]
+        feat = [
+            win_c[-1], win_c[-2], win_c[-3],
+            float(np.mean(win_c)), float(np.std(win_c) + 1e-6), float(np.max(win_c)),
+            float(win_c[-1] - win_c[-4]),
+            win_g[-1], win_g[-2], win_g[-3],
+            float(np.mean(win_g)), float(np.std(win_g) + 1e-6), float(np.max(win_g)),
+            float(win_g[-1] - win_g[-4]),
+            float(win_p[-1]), float(np.mean(win_p)),
+            float(win_c[-1] / max(win_g[-1], 1.0)),
+        ]
+        xs.append(feat)
+        ys.append([w_cpu[t + horizon], w_gpu[t + horizon]])
+        idxs.append(t + horizon)
+    return np.asarray(xs, dtype=np.float32), np.asarray(ys, dtype=np.float32), np.asarray(idxs, dtype=int)
+
+
+class _JointQuantileMLP(nn.Module):
+    """Predicts median (q=0.5) and upper quantile (q=1-alpha) for (W_cpu, W_gpu)."""
+
+    def __init__(self, in_dim: int):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(in_dim, 64),
+            nn.ReLU(),
+            nn.Linear(64, 32),
+            nn.ReLU(),
+            # Outputs: [med_cpu, med_gpu, spread_cpu, spread_gpu] (spread >= 0 via softplus)
+            nn.Linear(32, 4),
+        )
+        self.softplus = nn.Softplus()
+
+    def forward(self, x: torch.Tensor):
+        raw = self.net(x)
+        med = raw[:, :2]
+        spread = self.softplus(raw[:, 2:]) + 1e-3
+        upper = med + spread
+        return med, upper
+
+
+def _pinball_loss(pred: torch.Tensor, target: torch.Tensor, q: float) -> torch.Tensor:
+    err = target - pred
+    return torch.mean(torch.maximum(q * err, (q - 1.0) * err))
+
+
+class JointConformalForecaster:
+    """Quantile regressor with joint split/adaptive conformal calibration (RQ1 & RQ3)."""
+
+    def __init__(self, horizon: int, lag: int = 10, epsilon: float = 0.05, seed: int = 42):
+        self.horizon = horizon
+        self.lag = lag
+        self.epsilon = epsilon
+        self.seed = seed
+        self.model: _JointQuantileMLP | None = None
+        self.x_mean: np.ndarray | None = None
+        self.x_std: np.ndarray | None = None
+        self.cal_scores: np.ndarray | None = None
+        self.base_q: float = 0.0
+
+    def fit(self, w_cpu: np.ndarray, w_gpu: np.ndarray, p_hr: np.ndarray, epochs: int = 220):
+        torch.manual_seed(self.seed)
+        X, Y, _ = build_features_and_targets(w_cpu, w_gpu, p_hr, lag=self.lag, horizon=self.horizon)
+        n = len(X)
+        split = max(int(0.65 * n), 20)
+        X_tr, Y_tr = X[:split], Y[:split]
+        X_cal, Y_cal = X[split:], Y[split:]
+
+        self.x_mean = X_tr.mean(axis=0)
+        self.x_std = X_tr.std(axis=0) + 1e-6
+        Xn_tr = torch.tensor((X_tr - self.x_mean) / self.x_std, dtype=torch.float32)
+        Yn_tr = torch.tensor(Y_tr, dtype=torch.float32)
+
+        self.model = _JointQuantileMLP(X.shape[1])
+        opt = torch.optim.Adam(self.model.parameters(), lr=0.015)
+        q_upper = 1.0 - self.epsilon
+
+        self.model.train()
+        for _ in range(epochs):
+            opt.zero_grad()
+            med, upper = self.model(Xn_tr)
+            loss = _pinball_loss(med, Yn_tr, 0.5) + _pinball_loss(upper, Yn_tr, q_upper)
+            loss.backward()
+            opt.step()
+
+        # Joint split conformal calibration on held-out calibration slice
+        self.model.eval()
+        with torch.no_grad():
+            Xn_cal = torch.tensor((X_cal - self.x_mean) / self.x_std, dtype=torch.float32)
+            med_cal, up_cal = self.model(Xn_cal)
+            med_cal_np = med_cal.numpy()
+            up_cal_np = up_cal.numpy()
+
+        scale = np.maximum(up_cal_np - med_cal_np, 1.0)
+        # Joint max normalized residual guarantees simultaneous P(W_cpu <= U_cpu AND W_gpu <= U_gpu) >= 1 - eps
+        scores = np.max((Y_cal - up_cal_np) / scale, axis=1)
+        self.cal_scores = np.sort(scores)
+        m = len(scores)
+        level = min(1.0, np.ceil((m + 1) * (1.0 - self.epsilon)) / m)
+        self.base_q = float(np.quantile(self.cal_scores, level, method="higher" if hasattr(np, "quantile") else "linear"))
+        return self
+
+    def predict_series(
+        self,
+        w_cpu: np.ndarray,
+        w_gpu: np.ndarray,
+        p_hr: np.ndarray,
+        adaptive: bool = True,
+        gamma: float = 0.04,
+    ):
+        """Predict point + calibrated upper bounds over a trace, returning per-step dict list."""
+        assert self.model is not None and self.cal_scores is not None
+        X, Y, idxs = build_features_and_targets(w_cpu, w_gpu, p_hr, lag=self.lag, horizon=self.horizon)
+        Xn = torch.tensor((X - self.x_mean) / self.x_std, dtype=torch.float32)
+
+        self.model.eval()
+        with torch.no_grad():
+            med, up = self.model(Xn)
+        med_np = med.numpy()
+        up_np = up.numpy()
+        scale = np.maximum(up_np - med_np, 1.0)
+
+        alpha_t = self.epsilon
+        q_pid = 0.0
+        online_scores: list[float] = []
+        results = []
+        recent_err = []
+        for i in range(len(X)):
+            if adaptive:
+                target_level = float(np.clip(1.0 - alpha_t, 0.50, 0.999))
+                pool_scores = (
+                    np.concatenate([self.cal_scores, np.asarray(online_scores, dtype=np.float32)])
+                    if online_scores
+                    else self.cal_scores
+                )
+                q_t = float(np.quantile(pool_scores, target_level)) + q_pid
+            else:
+                q_t = self.base_q
+
+            point_cpu = float(max(0.0, med_np[i, 0]))
+            point_gpu = float(max(0.0, med_np[i, 1]))
+            u_cpu = float(max(point_cpu, up_np[i, 0] + q_t * scale[i, 0]))
+            u_gpu = float(max(point_gpu, up_np[i, 1] + q_t * scale[i, 1]))
+            y_cpu = float(Y[i, 0])
+            y_gpu = float(Y[i, 1])
+
+            covered = (y_cpu <= u_cpu) and (y_gpu <= u_gpu)
+            err = 0.0 if covered else 1.0
+            recent_err.append(err)
+            if len(recent_err) > 10:
+                recent_err.pop(0)
+
+            if adaptive:
+                score_i = max(
+                    (y_cpu - up_np[i, 0]) / scale[i, 0],
+                    (y_gpu - up_np[i, 1]) / scale[i, 1],
+                )
+                online_scores.append(float(score_i))
+                if len(online_scores) > 40:
+                    online_scores.pop(0)
+
+                # Adaptive Conformal + PID safety margin when sudden bursts cause miscoverage
+                burst_boost = 0.03 if np.mean(recent_err) > 1.5 * self.epsilon else 0.0
+                alpha_t = float(np.clip(alpha_t + gamma * (self.epsilon - err) - burst_boost, 0.002, 0.20))
+                if err > 0.0:
+                    q_pid = min(2.5, q_pid + 0.35 * max(0.2, score_i - q_t))
+                else:
+                    q_pid = max(0.0, q_pid * 0.92 - 0.01)
+
+            results.append({
+                "target_t": int(idxs[i]),
+                "actual_cpu": round(y_cpu, 3),
+                "actual_gpu": round(y_gpu, 3),
+                "point_cpu": round(point_cpu, 3),
+                "point_gpu": round(point_gpu, 3),
+                "uncal_up_cpu": round(float(max(0.0, up_np[i, 0])), 3),
+                "uncal_up_gpu": round(float(max(0.0, up_np[i, 1])), 3),
+                "upper_cpu": round(u_cpu, 3),
+                "upper_gpu": round(u_gpu, 3),
+                "joint_covered": int(covered),
+                "alpha_eff": round(alpha_t, 4),
+            })
+        return results
+
+
+def load_trace_arrays(trace_csv: str):
+    with open(trace_csv, "r", newline="") as f:
+        rows = list(csv.DictReader(f))
+    w_cpu = np.array([float(r["w_cpu_units"]) for r in rows], dtype=np.float32)
+    w_gpu = np.array([float(r["w_gpu_units"]) for r in rows], dtype=np.float32)
+    p_hr = np.array([float(r["p_highres"]) for r in rows], dtype=np.float32)
+    return w_cpu, w_gpu, p_hr, rows
+
+
+def evaluate_forecaster(trace_paths: dict[str, str], out_csv: str, epsilon: float = 0.05):
+    """Train on first half of traces and evaluate calibration coverage & width on held-out half."""
+    eval_rows = []
+    for name, path in trace_paths.items():
+        w_cpu, w_gpu, p_hr, _ = load_trace_arrays(path)
+        mid = len(w_cpu) // 2
+        for horizon_label, horizon in [("slow_Lg_6s", 6), ("fast_Lc_2s", 2)]:
+            for adaptive in (False, True):
+                fc = JointConformalForecaster(horizon=horizon, lag=10, epsilon=epsilon)
+                fc.fit(w_cpu[:mid], w_gpu[:mid], p_hr[:mid])
+                preds = fc.predict_series(w_cpu[mid:], w_gpu[mid:], p_hr[mid:], adaptive=adaptive)
+
+                joint_cov = float(np.mean([p["joint_covered"] for p in preds]))
+                uncal_cov = float(np.mean([
+                    1 if (p["actual_cpu"] <= p["uncal_up_cpu"] and p["actual_gpu"] <= p["uncal_up_gpu"]) else 0
+                    for p in preds
+                ]))
+                width_cpu = float(np.mean([p["upper_cpu"] - p["point_cpu"] for p in preds]))
+                width_gpu = float(np.mean([p["upper_gpu"] - p["point_gpu"] for p in preds]))
+                eval_rows.append({
+                    "trace": name,
+                    "horizon": horizon_label,
+                    "mode": "adaptive_conformal" if adaptive else "static_conformal",
+                    "target_coverage": round(1.0 - epsilon, 3),
+                    "uncalibrated_coverage": round(uncal_cov, 4),
+                    "calibrated_coverage": round(joint_cov, 4),
+                    "mean_width_cpu": round(width_cpu, 3),
+                    "mean_width_gpu": round(width_gpu, 3),
+                })
+
+    os.makedirs(os.path.dirname(out_csv) or ".", exist_ok=True)
+    with open(out_csv, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(eval_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(eval_rows)
+    return eval_rows
+
+
+if __name__ == "__main__":
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    traces = {
+        k: os.path.join(root, "data", "workloads", f"{k}_trace.csv")
+        for k in ("azure_like", "burst", "ramp")
+    }
+    rows = evaluate_forecaster(traces, os.path.join(root, "results", "forecaster_eval.csv"))
+    for r in rows:
+        print(r)
