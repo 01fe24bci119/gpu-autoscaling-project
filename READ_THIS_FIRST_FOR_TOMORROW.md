@@ -118,7 +118,7 @@ Then follow these **5 clicks** in front of Sir:
    - Click **`Run Live: sample_1920.jpg`** → wait 2s.
    - Point at the green banner: *"Sir, this just ran live on this laptop—CPU time jumped ~7–8× while GPU time stayed flat."*
 2. **Click Tab 1 (`Live Kubernetes (k3s) Results`):**
-   - Show the top KPI cards, the SLO & P99 bar charts, and the 90-second repeated trial table (`mean ± std`).
+   - Show the top KPI cards, the 45 s burst bar charts, and the 90-second multi-regime table (3 trials for HPA & TwoTimescale; 1 baseline trial each for KEDA & MagicScalerStyle).
 3. **Click Tab 3 (`Shared-GPU Curves`):**
    - Show `ResNet-50` (`g=1..6`, saturates at `1.47×`) vs. `ViT-B/16` (`g=1..3`, saturates at `1.02×`).
 4. **Click Tab 4 (`RQ1 / RQ3 & Simulator Validation`):**
@@ -131,7 +131,11 @@ Then follow these **5 clicks** in front of Sir:
 ## Part 5: What to Say If Sir Asks a Tough Question (Cheat Sheet)
 
 * **"Why isn't Kubernetes/Docker running live on this laptop right now?"**
-  → *"Sir, the `k3s` GPU cluster ran on our lab Ubuntu RTX 5060 Ti machine—all live cluster telemetry and logs from those 45s and 90s repeated runs are loaded directly in this dashboard. Here on the demo laptop, we are running live PyTorch inference, live RQ1/RQ3 conformal forecasting, and the live two-timescale controller trace."*
+  → *"Sir, the `k3s` GPU cluster ran on our lab Ubuntu RTX 5060 Ti machine—all live cluster telemetry and logs from those 45s and 90s runs are loaded directly in this dashboard. Here on the demo laptop, we are running live PyTorch inference, live RQ1/RQ3 conformal forecasting, and the live two-timescale controller trace."*
+* **"How do we know yours is multi-inference?"**
+  → *"Three ways, Sir: (1) Multiple co-located GPU replicas (`g=1..6`) run concurrently on 1 GPU via NVIDIA time-slicing—you can see VRAM step up by ~318 MB per replica (`445 → 2,038 MB`) while kernel latency degrades `3.21×` in Tab 3; (2) Multiple AI models (`ResNet-50` and `ViT-B/16` in `inference/model_registry.py`); and (3) Concurrent HTTP clients (up to 36 parallel threads) instead of sequential requests."*
+* **"Why did HPA get lower SLO violations (`0.1437` vs `0.1646`) in the 90-second wave test?"**
+  → *"Because that 90 s trace stayed below GPU saturation and had two waves with a gap in between. HPA's slow cooldown kept `mean_c = 2.37` CPU pods idling warm between waves (`1.33` actions), whereas our controller actively scaled down and back up—giving the lowest GPU energy (`0.6697 J/req`) and beating MagicScalerStyle (`0.1814`) and KEDA (`0.2970`). On a sudden cold burst (`45 s`), our controller beats HPA by 32.4%."*
 * **"Proposal said 24 GB GPU, why did you test on 16 GB (RTX 5060 Ti)?"**
   → *"Let me clarify that cleanly: our physical hardware is a **16 GB RTX 5060 Ti** (not a physical 24 GB card). Our code parameterizes the memory cap (`gpu_mem_limit_gb`), so the 24 GB check is a parameterized capacity/simulation analysis—and because 6 ResNet-50 pods only use ~2 GB VRAM, compute saturates long before 16 GB or 24 GB fills."*
 * **"Why did GPU startup take 2.5–3.5 seconds instead of tens of seconds?"**
@@ -140,3 +144,58 @@ Then follow these **5 clicks** in front of Sir:
   → *"Top-5 softmax takes under 0.2 milliseconds—sending it over the network to a 3rd pod would waste 1–3 ms of HTTP latency, so we timed it inside `gpu_server_api.py` (`postprocess_ms`)."*
 * **"If I open the code, where is your main algorithm?"**
   → *"Two files: `prediction/forecaster.py` (conformal forecaster + RQ3 per-resource adaptation) and `autoscaling/controller.py` (Stage 1 slow GPU + Stage 2 fast CPU controller), wired to Kubernetes in `kubernetes/controller_operator.py`."*
+
+---
+
+## Part 6: Complete Command Reference (PowerShell Manual Commands & What Each Does)
+
+If Sir asks *"Show me manually in PowerShell how you ran it"* or *"What command does X?"*, every single command we used is listed here in plain English:
+
+### A. First-Time Setup & Starting the Dashboard (Windows PowerShell)
+| Command | What It Does |
+|---|---|
+| `cd path\to\gpu-autoscaling-project` | Moves into the downloaded project folder. |
+| `python -m venv .venv` | Creates an isolated Python virtual environment (`.venv`). |
+| `.\.venv\Scripts\Activate.ps1` | Activates `.venv` in Windows PowerShell *(run `Set-ExecutionPolicy -Scope Process Bypass` first if blocked)*. |
+| `pip install torch torchvision` | Installs PyTorch + Torchvision *(use `--index-url https://download.pytorch.org/whl/cu124` for NVIDIA CUDA GPU laptops)*. |
+| `pip install -r requirements.txt` | Installs FastAPI, Uvicorn, Pillow, NumPy, PyYAML, and Kubernetes client libraries. |
+| `python dashboard/app.py` | Starts the standalone 5-tab interactive demo dashboard on `http://127.0.0.1:8500`. |
+
+### B. Manual Single-Replica Inference & Coupling Proof (PowerShell)
+| Command | What It Does |
+|---|---|
+| `python -m uvicorn inference.api:app --host 127.0.0.1 --port 8000` | Starts the real ResNet-50 FastAPI server manually (Swagger UI opens at `http://127.0.0.1:8000/docs`). |
+| `curl.exe -X POST -F "file=@data/sample_447.jpg" http://127.0.0.1:8000/predict` | Sends a small `447×447` JPEG to the live API and prints CPU decode/preprocess time, GPU inference time, and top-5 labels. |
+| `curl.exe -X POST -F "file=@data/sample_1920.jpg" http://127.0.0.1:8000/predict` | Sends a `1920×1080` HD JPEG to prove live that CPU preprocessing jumps ~7× while GPU inference stays flat. |
+| `python workload/benchmark_api.py --spawn-server --requests 50 --concurrency 4 --image data/sample_447.jpg` | Auto-starts the API server, sends `50` requests across `4` parallel threads, records GPU/CPU telemetry, and writes throughput/P99 CSVs. |
+
+### C. Proving Multi-Inference & Switching Models Manually (PowerShell)
+| Command | What It Does |
+|---|---|
+| `python workload/multi_replica_bench.py --max-g 3 --requests-per-replica 30 --warmup-per-replica 5 --conc-per-replica 4` | Launches `1`, then `2`, then `3` concurrent GPU server replicas simultaneously on 1 GPU, sends parallel traffic to all replicas, and measures the sub-linear saturation curve `μ_g(g)` + VRAM steps. |
+| `nvidia-smi` | Live GPU monitor command—run in another PowerShell window during `multi_replica_bench.py` to see multiple Python server PIDs sharing GPU memory at once. |
+| `$env:MODEL_NAME = "vit_b_16"` | PowerShell command to switch `inference/model_registry.py` from `ResNet-50` to the 2nd vision model (`ViT-B/16`). *(Set `"resnet50"` to switch back.)* |
+
+### D. Running Workloads, Forecaster, Simulator & Charts (PowerShell / Python)
+| Command | What It Does |
+|---|---|
+| `python workload/trace_generator.py --length-s 300 --scale-rps 4.2` | Generates 300-second `azure_like`, `burst`, and `ramp` workload traces *(add `--azure-csv path\to\d01.csv` to build the real Microsoft Azure Functions 2019 trace)*. |
+| `python prediction/forecaster.py` | Trains and evaluates the residual quantile MLP + split/adaptive conformal forecaster (`slow_Lg` and `fast_Lc` horizons). |
+| `python prediction/validate_rq1_rq3.py` | Runs multi-seed (`95%` & `99%` + burst) RQ1 calibration validation and RQ3 per-resource adaptation ablation. |
+| `python autoscaling/simulator.py --profile rtx5060ti` | Compares our `TwoTimescaleJoint` controller against all 5 baselines (`HPA`, `KEDA`, `PointHeadroom`, `IndependentQuantile`, `MagicScalerStyle`) on 1 node. *(Add `--max-nodes 3 --node-provision-s 20` for 3-node simulator; add `--gpu-mem-gb 24.0` for 24 GB capacity check.)* |
+| `python autoscaling/validate_testbed.py --profile rtx5060ti --seconds 60` | Replays a 60 s live HTTP trace and compares throughput, P99 latency, SLOs, and energy numerically against the simulator (`0.218%` throughput MAPE). |
+| `python results/generate_charts.py --results-dir results/rtx5060ti --charts-dir results/rtx5060ti/charts` | Regenerates PNG comparison charts from CSV files. |
+| `python kubernetes/controller_operator.py --smoke-test --profile rtx5060ti` | Runs a quick offline dry-run of the Kubernetes operator logic (needs no cluster). |
+
+### E. Ubuntu Lab Commands Used to Run the Real Kubernetes (`k3s`) Cluster
+*(Note: Executed on our Ubuntu 24.04 RTX 5060 Ti workstation where `k3s` and Docker were installed—you do NOT run these on a normal Windows demo laptop, only explain them if asked.)*
+
+| Command (Ubuntu `k3s` Lab Machine) | What It Does |
+|---|---|
+| `docker build -t localhost:5000/gpu-autoscaling-inference:latest .` | Packages Python, PyTorch, CUDA, and our FastAPI code into a Docker container image using `Dockerfile`. |
+| `docker push localhost:5000/gpu-autoscaling-inference:latest` | Pushes the container image into `k3s`'s local container registry so Kubernetes pods can pull it. |
+| `kubectl apply -f kubernetes/nvidia-time-slicing-config.yaml` | Configures NVIDIA device plugin so `1` RTX 5060 Ti GPU advertises `nvidia.com/gpu: 8` time-sliced virtual GPU slots. |
+| `kubectl apply -f kubernetes/deployments.yaml` | Deploys the split `cpu-preprocessor` and `gpu-model-server` Pods + internal Kubernetes Services. |
+| `kubectl apply -f kubernetes/prometheus-servicemonitor.yaml` & `kubernetes/prometheus-server.yaml` | Deploys Prometheus to scrape custom CPU-work & high-res ratio metrics from our pods every 1 second. |
+| `kubectl apply -f kubernetes/operator.yaml` | Deploys our custom `JointAutoscalingOperator` Pod inside Kubernetes with RBAC permission to patch Deployment replica counts. |
+| `kubectl get pods -o wide` | Lists running `cpu-preprocessor`, `gpu-model-server`, and `joint-autoscaling-operator` pods live in `k3s`. |
