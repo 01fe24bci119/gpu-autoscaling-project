@@ -253,15 +253,66 @@ From [k8s_all_policies.csv](results/rtx5060ti/k8s_all_policies.csv) on the RTX 5
 
 ---
 
-## 7. Project Folder Guide
+## 7. Project Folder Structure
 
-| Folder | What's Inside (Plain English) |
+```text
+gpu-autoscaling-project/
+├── inference/                       # AI image web servers (CPU prep + GPU brain)
+│   ├── api.py                       #   All-in-one server (FastAPI + pinned memory)
+│   ├── cpu_preprocess_api.py        #   Stage-2 CPU image decode/resize service (/metrics)
+│   ├── gpu_server_api.py            #   Stage-1 GPU inference service (/metrics)
+│   ├── model_registry.py            #   Loads ResNet-50 or ViT-B/16 via MODEL_NAME
+│   └── ...                          #   Transfer microbenchmarks & runtime helpers
+├── monitoring/
+│   └── telemetry.py                 # Records CPU, RAM, GPU util, VRAM, and wattage
+├── workload/                        # Traffic generators & load testers
+│   ├── benchmark_api.py             #   Single-server speed & latency test
+│   ├── multi_replica_bench.py       #   Measures GPU crowding (1..g workers on 1 GPU)
+│   ├── trace_generator.py           #   Builds synthetic & Azure 2019 traffic traces
+│   └── trace_replay.py              #   Sends a saved trace to a live server
+├── prediction/                      # Traffic demand forecasting (RQ1 & RQ3)
+│   ├── forecaster.py                #   Joint quantile MLP + adaptive conformal & PID
+│   └── validate_rq1_rq3.py          #   Calibration, multi-seed & shift ablation tests
+├── autoscaling/                     # Scaling logic & simulator (RQ2)
+│   ├── controller.py                #   Our Two-Timescale Joint controller + ClusterSpec
+│   ├── baselines.py                 #   HPA, KEDA, PointHeadroom, IndepQuantile, MagicScaler
+│   ├── simulator.py                 #   1-node & multi-node trace-driven simulator
+│   └── validate_testbed.py          #   Compares simulator accuracy vs. live hardware
+├── kubernetes/                      # Live Kubernetes (k3s) cluster files
+│   ├── controller_operator.py       #   In-cluster autoscaler reading Prometheus metrics
+│   ├── operator.yaml                #   Permissions & Deployment for the operator
+│   ├── deployments.yaml             #   CPU preprocessor & GPU model-server pods
+│   ├── nvidia-time-slicing-config.yaml  # Shares 1 GPU across up to 8 pods
+│   ├── prometheus-server.yaml       #   1-second metrics collector
+│   └── prometheus-servicemonitor.yaml
+├── dashboard/
+│   └── app.py                       # 5-tab browser demo & live inference UI (:8500)
+├── data/                            # Sample test images & workload traces
+│   ├── sample_447.jpg               #   447x447 sample photo
+│   ├── sample_1920.jpg              #   1920x1080 high-resolution sample photo
+│   └── workloads/                   #   azure_like, azure_real, burst, ramp CSVs
+├── results/                         # Experiment outputs & PNG charts
+│   ├── generate_charts.py           #   Creates charts from CSVs
+│   ├── charts/                      #   RTX 2050 baseline charts
+│   └── rtx5060ti/                   #   RTX 5060 Ti, ViT-B/16, Azure & live k3s data
+│       ├── RESEARCH_VALIDATION.md   #     Full experimental numbers & caveats
+│       ├── charts/                  #     RTX 5060 Ti & k3s summary PNGs
+│       ├── vit_b16/                 #     ViT-B/16 coupling & sharing results
+│       └── workloads/               #     Scaled RTX 5060 Ti workload traces
+├── docs/                            # Exported PDF & Word (.docx) documentation
+├── Dockerfile                       # Container recipe for Kubernetes deployment
+├── requirements.txt                 # Python packages needed to run the project
+├── PROJECT_DOCUMENTATION.md         # Full architecture & symbol reference
+└── README.md                        # You are here
+```
+
+| Folder | Quick Links |
 |---|---|
-| [`inference/`](inference/) | The AI image web servers—both the all-in-one server ([api.py](inference/api.py)) and split CPU ([cpu_preprocess_api.py](inference/cpu_preprocess_api.py)) + GPU ([gpu_server_api.py](inference/gpu_server_api.py)) servers with `ResNet-50` & `ViT-B/16` ([model_registry.py](inference/model_registry.py)) |
-| [`monitoring/`](monitoring/) | Live sensor script recording CPU usage, RAM, GPU usage, GPU memory, and wattage ([telemetry.py](monitoring/telemetry.py)) |
-| [`workload/`](workload/) | Traffic generators & load testers ([benchmark_api.py](workload/benchmark_api.py), [multi_replica_bench.py](workload/multi_replica_bench.py), [trace_generator.py](workload/trace_generator.py), [trace_replay.py](workload/trace_replay.py)) |
-| [`prediction/`](prediction/) | The traffic demand forecaster and adaptive safety-margin calibration ([forecaster.py](prediction/forecaster.py), [validate_rq1_rq3.py](prediction/validate_rq1_rq3.py)) |
-| [`autoscaling/`](autoscaling/) | Our two-timescale controller ([controller.py](autoscaling/controller.py)), the 5 comparison baselines ([baselines.py](autoscaling/baselines.py)), simulator ([simulator.py](autoscaling/simulator.py)), and live validator ([validate_testbed.py](autoscaling/validate_testbed.py)) |
-| [`kubernetes/`](kubernetes/) | Ready-to-run Kubernetes cluster config files and live autoscaling operator ([controller_operator.py](kubernetes/controller_operator.py), [operator.yaml](kubernetes/operator.yaml)) |
-| [`dashboard/`](dashboard/) | Interactive 5-tab browser demo and presentation dashboard ([app.py](dashboard/app.py)) |
-| [`results/`](results/) | Saved experiment data & charts: RTX 2050 baseline (`results/`), RTX 5060 Ti + `ViT-B/16` + Azure + `k3s` ([results/rtx5060ti/](results/rtx5060ti/)), and chart builder ([generate_charts.py](results/generate_charts.py)) |
+| [`inference/`](inference/) | [api.py](inference/api.py) · [cpu_preprocess_api.py](inference/cpu_preprocess_api.py) · [gpu_server_api.py](inference/gpu_server_api.py) · [model_registry.py](inference/model_registry.py) |
+| [`monitoring/`](monitoring/) | [telemetry.py](monitoring/telemetry.py) |
+| [`workload/`](workload/) | [benchmark_api.py](workload/benchmark_api.py) · [multi_replica_bench.py](workload/multi_replica_bench.py) · [trace_generator.py](workload/trace_generator.py) · [trace_replay.py](workload/trace_replay.py) |
+| [`prediction/`](prediction/) | [forecaster.py](prediction/forecaster.py) · [validate_rq1_rq3.py](prediction/validate_rq1_rq3.py) |
+| [`autoscaling/`](autoscaling/) | [controller.py](autoscaling/controller.py) · [baselines.py](autoscaling/baselines.py) · [simulator.py](autoscaling/simulator.py) · [validate_testbed.py](autoscaling/validate_testbed.py) |
+| [`kubernetes/`](kubernetes/) | [controller_operator.py](kubernetes/controller_operator.py) · [operator.yaml](kubernetes/operator.yaml) · [deployments.yaml](kubernetes/deployments.yaml) |
+| [`dashboard/`](dashboard/) | [app.py](dashboard/app.py) |
+| [`results/`](results/) | [generate_charts.py](results/generate_charts.py) · [results/rtx5060ti/](results/rtx5060ti/) · [RESEARCH_VALIDATION.md](results/rtx5060ti/RESEARCH_VALIDATION.md) |
