@@ -251,6 +251,10 @@ From [k8s_all_policies.csv](results/rtx5060ti/k8s_all_policies.csv) on the RTX 5
   <img src="results/rtx5060ti/charts/k8s_live_slo_viol.png" width="48%" alt="Live k3s SLO Violation Rate" />
 </p>
 
+* **Left graph ([shared_gpu_saturation.png](results/rtx5060ti/charts/shared_gpu_saturation.png)):** Plotted with `matplotlib` from [multi_replica_gpu_curve.csv](results/rtx5060ti/multi_replica_gpu_curve.csv). Putting `g=5` AI workers on 1 GPU only gives **1.47×** speedup (`268.4 → 394.8 req/s`) and `g=6` drops to `389.3 req/s`—proving GPU compute saturates long before memory fills.
+* **Right graph ([k8s_live_slo_viol.png](results/rtx5060ti/charts/k8s_live_slo_viol.png)):** Plotted with `matplotlib` from [k8s_all_policies.csv](results/rtx5060ti/k8s_all_policies.csv). During the live 45-second Kubernetes burst, our **`TwoTimescaleV2`** controller has the lowest missed-deadline rate (**`17.96%`** vs. `26.56%` HPA and `34.81%` KEDA).
+* *(All 7 RTX 5060 Ti `matplotlib` charts live in [results/rtx5060ti/charts/](results/rtx5060ti/charts/), and the 4 preserved RTX 2050 charts live in [results/charts/](results/charts/).)*
+
 ---
 
 ## 7. Project Folder Structure
