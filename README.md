@@ -36,7 +36,7 @@ Full technical details and tables are documented in [PROJECT_DOCUMENTATION.md](P
   - RTX 5060 Ti (`ResNet-50`, `g=1..6`): `268.36 → 301.41 → 367.70 → 391.13 → 394.81 (1.47× peak) → 389.32 req/s` (saturating at `2.0 GB` VRAM, well below `16 GB`).
   - RTX 5060 Ti (`ViT-B/16`, `g=1..3`): `141.78 → 144.17 → 144.86 req/s` (`1.02×` saturation).
 - **RQ1 & RQ3 Calibrated Forecasting (`prediction/forecaster.py`, `prediction/validate_rq1_rq3.py`):**
-  - On the **real Microsoft Azure Functions 2019 Day-1 trace** (`azure_real_2019`), `JointAdaptiveRQ3` calibrated cleanly across `0.80 / 0.90 / 0.95 / 0.99` targets (`84.67% / 91.97% / 95.62% / 96.35%` vs. `49.64%–61.31%` uncalibrated).
+  - On the **real Microsoft Azure Functions 2019 Day-1 trace** (`azure_real_2019`), `JointAdaptiveRQ3` calibrated cleanly across `0.80 / 0.90 / 0.95 / 0.99` targets (`83.94% / 94.16% / 97.08% / 97.81%` vs. `49.64%–61.31%` uncalibrated; `100.0%` at `0.99` on `burst`).
   - Across **5 seeds (`42..46`) at `99%` and burst regimes** (`rq1_multiseed_99_burst.csv`), `JointAdaptiveRQ3` achieved **`100.00% ± 0.00%`** (`azure_like`), **`98.83% ± 0.58%`** (`azure_real`, `3.3×` lower variance than static conformal), and **`99.71% ± 0.36%`** overall / **`99.26% ± 1.48%`** burst-only (`burst` at `99%` target, narrower than static).
   - Under resolution shift (`ramp`), per-resource RQ3 adaptation achieved **`95.62%`** coverage (vs. `71.53%` static and `68.61%` independent marginal) while avoiding unnecessary GPU interval inflation (`0.4793` SLO viol).
 - **Single-Node & Multi-Node Simulator + Validation (`autoscaling/simulator.py`, `autoscaling/validate_testbed.py`):**

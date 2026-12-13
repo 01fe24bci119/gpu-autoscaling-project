@@ -172,7 +172,7 @@ $$\Pr\left[ W_{\text{cpu}} \le \mu_c\,c \;\wedge\; W_{\text{gpu}} \le \mu_g(g) \
    - RTX 5060 Ti `ResNet-50` (`g=1..6`): `268.36 → 301.41 → 367.70 → 391.13 → 394.81 (1.47×) → 389.32 req/s` (kernel time `3.21×` slower at `g=6`, VRAM only `2,038 MB`).
    - RTX 5060 Ti `ViT-B/16` (`g=1..3`): `141.78 → 144.17 → 144.86 req/s` (`1.02×` saturation, kernel time `2.76×` slower).
 4. **RQ1 & RQ3 Forecasting (`azure_real` Day-1 Microsoft Azure Functions 2019 + `burst` + `ramp` shift):**
-   - `azure_real` targets `0.80 / 0.90 / 0.95 / 0.99`: Uncalibrated `49.6%–61.3%` → `JointAdaptiveRQ3` **`84.67% / 91.97% / 95.62% / 96.35%`** (`100%` on bursts).
+   - `azure_real` targets `0.80 / 0.90 / 0.95 / 0.99`: Uncalibrated `49.6%–61.3%` → `JointAdaptiveRQ3` **`83.94% / 94.16% / 97.08% / 97.81%`** (`100%` at `0.99` on `burst`).
    - **5-Seed (`42..46`) `99%` & Burst Validation ([rq1_multiseed_99_burst.csv](results/rtx5060ti/rq1_multiseed_99_burst.csv)):** `JointAdaptiveRQ3` achieves **`100.00% ± 0.00%`** (`azure_like`), **`98.83% ± 0.58%`** (`azure_real`, `3.3×` lower variance than static conformal `98.39% ± 1.93%`), **`99.71% ± 0.36%`** overall / **`99.26% ± 1.48%`** burst-only (`burst` at `99%` target, narrower than static), and **`96.93% ± 0.72%` / `97.52% ± 0.99%`** (`ramp` `95%`/`99%`).
    - `ramp` shift RQ3 ablation ([rq3_adaptation_ablation.csv](results/rtx5060ti/rq3_adaptation_ablation.csv)): `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `IndependentMarginal` gets `68.61%`, `PerResourceAdaptiveRQ3` recovers **`95.62%`** (`0.4793` SLO viol, GPU width `87.86` tighter than `SharedBurstPID` `89.78`).
 5. **Live `k3s` 45 s Burst & 90 s Multi-Regime Trials (`0` errors):**
@@ -266,7 +266,7 @@ pip install -r requirements.txt
    *A:* Without target scaling and residual anchoring, non-stationary workloads like `ramp` (where load climbs beyond training levels and `p_highres` jumps `4.8×`) caused `+19σ` feature extrapolations and `1,573+` GPU MAE. Predicting normalized $\Delta Y$ with `[-4, 4]` feature clipping reduced `ramp` GPU MAE **59×** (`1573.7 → 26.66`) and halved light-load GPU over-provisioning.
 
 9. **Q: How does your RQ3 adaptation adjust $\varepsilon$ and per-resource safety margins differently?**
-   *A:* Global $\alpha_t$ ($\varepsilon_{\text{eff}}$) adapts via Adaptive Conformal Inference (`alpha_t + gamma*(eps - err) - burst_boost`), while separate PID trackers (`q_cpu_pid`, `q_gpu_pid`) expand only on the resource that actually missed (`y_cpu > u_cpu` vs. `y_gpu > u_gpu`). On `ramp`, this recovers `94.89%` coverage while keeping GPU intervals tighter than shared PID.
+   *A:* Global $\alpha_t$ ($\varepsilon_{\text{eff}}$) adapts via Adaptive Conformal Inference (`alpha_t + gamma*(eps - err) - burst_boost`), while separate PID trackers (`q_cpu_pid`, `q_gpu_pid`) expand only on the resource that actually missed (`y_cpu > u_cpu` vs. `y_gpu > u_gpu`). On `ramp`, this recovers `95.62%` coverage (`0.4793` SLO viol) while keeping GPU intervals tighter (`87.86` vs. `89.78`) than shared PID.
 
 10. **Q: Why did `K8s_TwoTimescaleOperator_InCluster_V2` use `1,369 MB` VRAM vs. `2,038 MB` in `V1`?**
     *A:* `V1` used the unnormalized forecaster which blew up uncertainty bounds and scaled to all `6` GPU pods (`2,038 MB`). `V2` (with residual target normalization) provisioned at most `3` GPU pods (`1,369 MB`, **32.8% less VRAM**), lowered tail P99 from `791.7 ms` to `638.6 ms`, cut mean P99 to `184.8 ms`, and used less GPU power (`38.6 W`) than even `HPA` (`39.8 W`).

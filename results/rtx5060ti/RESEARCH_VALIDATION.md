@@ -96,10 +96,10 @@ Updated with **residual target standardization** ($\Delta Y = Y - Y_{t-1}$ norma
 ### 3.1 RQ1 Calibration Validation & Joint vs. Marginal (`results/rtx5060ti/rq1_calibration_validation.csv`)
 Evaluated across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ via `prediction/validate_rq1_rq3.py` (`horizon = 3s`):
 - **Calibration across targets (`azure_real` Day-1 trace):**
-  - `1 - eps = 0.80`: Uncalibrated `49.64%` → `JointAdaptiveRQ3` **`84.67%`**
-  - `1 - eps = 0.90`: Uncalibrated `61.31%` → `JointAdaptiveRQ3` **`91.97%`**
-  - `1 - eps = 0.95`: Uncalibrated `59.12%` → `JointAdaptiveRQ3` **`95.62%`** (`+0.62%` gap)
-  - `1 - eps = 0.99`: Uncalibrated `59.85%` → `JointAdaptiveRQ3` **`96.35%`** (`100.00%` on `burst`)
+  - `1 - eps = 0.80`: Uncalibrated `49.64%` → `JointAdaptiveRQ3` **`83.94%`**
+  - `1 - eps = 0.90`: Uncalibrated `61.31%` → `JointAdaptiveRQ3` **`94.16%`**
+  - `1 - eps = 0.95`: Uncalibrated `59.12%` → `JointAdaptiveRQ3` **`97.08%`** (`+2.08%` gap)
+  - `1 - eps = 0.99`: Uncalibrated `59.85%` → `JointAdaptiveRQ3` **`97.81%`** (`100.00%` on `burst`)
 - **Joint vs. Independent Marginal at `1 - eps = 0.95`:** On `ramp`, `Uncalibrated` gets `18.98%`, `IndependentMarginal` gets `68.61%`, `JointStaticConformal` gets `71.53%`, and `JointAdaptiveRQ3` recovers to **`95.62%`**.
 - **5-Seed 95% & 99% + Burst-Regime Validation (`results/rtx5060ti/rq1_multiseed_99_burst.csv`, seeds `42..46`):**
   - `azure_like` (`target = 0.99`): `Uncalibrated` `0.9693 ± 0.0107` → `JointAdaptiveRQ3` **`1.0000 ± 0.0000`** (narrower than static).
@@ -110,8 +110,8 @@ Evaluated across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ 
 
 ### 3.2 RQ3 Per-Resource Adaptation Ablation (`results/rtx5060ti/rq3_adaptation_ablation.csv`)
 `JointConformalForecaster` adapts $\varepsilon_{\text{eff}}$ ($\alpha_t$) globally while tracking **per-resource** PID margins (`q_cpu_pid`, `q_gpu_pid`) on separate CPU/GPU miscoverage:
-- **Resolution distribution shift (`ramp`, `p_highres: 0.10 → 0.48`):** `StaticConformal` drops to `71.53%` joint coverage (`0.5392` simulator SLO violation rate); `ScalarACI` reaches `91.97%` (`0.4810` SLO viol); **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.0259$, achieves **`94.89%`** coverage, trims excess GPU interval width vs. `SharedBurstPID` (`84.11` vs. `85.92`), and delivers the lowest SLO violation rate (**`0.4804`**).
-- **Real Azure Functions 2019 (`azure_real`):** `ScalarACI` under-covers at `92.70%` (`0.0133` SLO viol), whereas **`PerResourceAdaptiveRQ3`** adapts $\alpha_{\text{eff}} = 0.0208$, achieves **`95.62%`** joint coverage with narrower widths (`233.33 / 91.18` vs. `239.41 / 91.51` `SharedBurstPID`), and achieves **`0.0113`** SLO violation rate.
+- **Resolution distribution shift (`ramp`, `p_highres: 0.10 → 0.48`):** `StaticConformal` drops to `71.53%` joint coverage (`0.5392` simulator SLO violation rate); `ScalarACI` reaches `94.16%` (`0.4766` SLO viol); **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.0310$, achieves **`95.62%`** coverage, trims excess GPU interval width vs. `SharedBurstPID` (`87.86` vs. `89.78`), and delivers **`0.4793`** SLO violation rate.
+- **Real Azure Functions 2019 (`azure_real`):** `ScalarACI` reaches `94.89%` (`0.0113` SLO viol), whereas **`PerResourceAdaptiveRQ3`** adapts $\alpha_{\text{eff}} = 0.0208$, achieves **`97.08%`** joint coverage with narrower widths (`281.22 / 108.81` vs. `285.13 / 108.99` `SharedBurstPID`), and achieves **`0.0113`** SLO violation rate.
 
 ---
 

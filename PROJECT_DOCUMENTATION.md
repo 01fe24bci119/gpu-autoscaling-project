@@ -75,7 +75,7 @@ Implemented `JointConformalForecaster` in [prediction/forecaster.py](prediction/
 * **Non-stationary `ramp_5060ti` ([forecaster_eval.csv](results/rtx5060ti/forecaster_eval.csv)):** Residual normalization cut `slow_Lg_6s` point error from `mae_cpu=1927.22 / mae_gpu=1573.71` down to **`52.57 / 26.66`** with `96.27%` adaptive coverage.
 
 * **RQ1 Reliability & Joint vs. Marginal Validation (`prediction/validate_rq1_rq3.py`, [rq1_calibration_validation.csv](results/rtx5060ti/rq1_calibration_validation.csv)):**
-  * Across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ on `azure_real`, `Uncalibrated` achieved only `49.64%–61.31%`, whereas `JointAdaptiveRQ3` calibrated cleanly to **`84.67%` / `91.97%` / `95.62%` / `96.35%`** (`100.0%` at `0.99` on `burst`).
+  * Across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ on `azure_real`, `Uncalibrated` achieved only `49.64%–61.31%`, whereas `JointAdaptiveRQ3` calibrated cleanly to **`83.94%` / `94.16%` / `97.08%` / `97.81%`** (`100.0%` at `0.99` on `burst`).
 * **RQ1 Multi-Seed `95%` & `99%` + Burst Validation (5 seeds `42..46`, [rq1_multiseed_99_burst.csv](results/rtx5060ti/rq1_multiseed_99_burst.csv)):**
   * `azure_like` (`target=0.99`): `Uncalibrated` `0.9693 ± 0.0107` → `JointAdaptiveRQ3` **`1.0000 ± 0.0000`** (`mean_width_cpu=306.21`, `mean_width_gpu=91.49`, narrower than static `344.13` / `102.21`).
   * `azure_real` (`target=0.99`): `Uncalibrated` `0.5942 ± 0.0356` → `JointStaticConformal` `0.9839 ± 0.0193` → `JointAdaptiveRQ3` **`0.9883 ± 0.0058`** (`3.3×` lower seed-to-seed variance).
@@ -84,8 +84,8 @@ Implemented `JointConformalForecaster` in [prediction/forecaster.py](prediction/
   * `ramp` (`target=0.95` / `0.99`): `Uncalibrated` `0.2832` / `0.3635` → `JointStaticConformal` `0.9168 ± 0.1021` / `0.9139 ± 0.0739` → `JointAdaptiveRQ3` **`0.9693 ± 0.0072`** / **`0.9752 ± 0.0099`**.
 * **RQ3 Per-Resource Adaptation Ablation ([rq3_adaptation_ablation.csv](results/rtx5060ti/rq3_adaptation_ablation.csv)):**
   * `JointConformalForecaster` adapts $\alpha_t$ ($\varepsilon_{\text{eff}}$) and **per-resource** PID margins (`q_cpu_pid`, `q_gpu_pid`) separately on CPU vs. GPU miscoverage (`q_cpu_eff`, `q_gpu_eff`).
-  * On `ramp` distribution shift (`p_highres: 0.10 → 0.48`), `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `ScalarACI` reaches `91.97%` (`0.4810`), and **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.031$, reaches **`95.62%`** overall and regime coverage, avoids inflating GPU width unnecessarily (`87.86` vs. `89.78` `SharedBurstPID`), and achieves the lowest SLO violation rate (**`0.4793`**).
-  * On `azure_real`, `ScalarACI` under-covers (`92.70%`, `0.0133` SLO viol), while **`PerResourceAdaptiveRQ3`** achieves **`95.62%`** coverage with narrower intervals than `SharedBurstPID` and **`0.0113`** SLO violation rate.
+  * On `ramp` distribution shift (`p_highres: 0.10 → 0.48`), `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `ScalarACI` reaches `94.16%` (`0.4766`), and **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.031$, reaches **`95.62%`** overall and regime coverage, avoids inflating GPU width unnecessarily (`87.86` vs. `89.78` `SharedBurstPID`), and delivers `0.4793` SLO violation rate.
+  * On `azure_real`, `ScalarACI` reaches `94.89%` (`0.0113` SLO viol), while **`PerResourceAdaptiveRQ3`** achieves **`97.08%`** coverage with narrower intervals than `SharedBurstPID` (`281.22 / 108.81` vs. `285.13 / 108.99`) and **`0.0113`** SLO violation rate.
 
 ### Phase 5–7: Two-Timescale Controller, Single-Node & Multi-Node Simulator (`RQ2`)
 1. **Numerical Testbed Validation (`60 s`, [simulator_vs_testbed.csv](results/rtx5060ti/simulator_vs_testbed.csv) & [simulator_vs_testbed_errors.csv](results/rtx5060ti/simulator_vs_testbed_errors.csv)):**
