@@ -25,12 +25,25 @@ Our autoscaler acts like a smart traffic manager with **two reaction speeds**:
 
 ---
 
-## 2. Key Results So Far (RTX 2050 Testbed + Validated Simulator)
+## 2. Key Verified Results (RTX 5060 Ti + Live `k3s` + Preserved RTX 2050 Baseline)
 
-- **Fixed GPU memory-transfer bottleneck:** Reduced CPU-to-GPU transfer call delay from `291.9 ms` down to `0.10–0.20 ms` using pinned host memory and a dedicated GPU worker thread.
-- **Confirmed CPU–GPU coupling:** Moving from `447×447` to `1920×1080` images increased CPU work by `6.8×` (`5.26 ms → 35.74 ms`) while GPU model inference stayed flat (`~14.5 ms`).
-- **Calibrated demand forecasting (`prediction/forecaster.py`):** Achieved `97.8%–100%` prediction coverage across smooth, ramp, and sudden-burst traffic (vs. `89.6%` without adaptive burst calibration).
-- **Autoscaler vs. 5 baselines (`autoscaling/simulator.py`):** On Azure-like traffic, our `TwoTimescaleJoint` controller achieved **0% SLO latency violations** and the lowest P99 latency (`60.75 ms` vs. `199.48 ms` for Kubernetes HPA and `307.62 ms` for KEDA), and beat all baselines on sudden bursts.
+Full technical details and tables are documented in [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) and [results/rtx5060ti/RESEARCH_VALIDATION.md](results/rtx5060ti/RESEARCH_VALIDATION.md).
+
+- **Fixed GPU memory-transfer bottleneck:** Reduced CPU-to-GPU transfer call delay from `291.9 ms` down to `0.02–0.20 ms` using pinned host memory and a dedicated GPU worker thread.
+- **Confirmed CPU–GPU coupling across 2 vision models:** Moving from `447×447` to `1920×1080` images increased CPU decode+preprocess work by **`6.8×`** (`5.26 → 35.74 ms`, RTX 2050 `ResNet-50`), **`7.79×`** (`2.31 → 18.02 ms`, RTX 5060 Ti `ResNet-50`), and **`6.81×`** (`2.55 → 17.35 ms`, RTX 5060 Ti `ViT-B/16`) while GPU kernel inference stayed flat (`~2.6–2.8 ms` / `~6.2–6.4 ms`), starving GPU utilization.
+- **Measured shared-GPU saturation $\mu_g(g)$:**
+  - RTX 2050 (`ResNet-50`, `g=1..3`): `62.83 → 96.71 → 100.72 req/s` (`1.60×`).
+  - RTX 5060 Ti (`ResNet-50`, `g=1..6`): `268.36 → 301.41 → 367.70 → 391.13 → 394.81 (1.47× peak) → 389.32 req/s` (saturating at `2.0 GB` VRAM, well below `16 GB`).
+  - RTX 5060 Ti (`ViT-B/16`, `g=1..3`): `141.78 → 144.17 → 144.86 req/s` (`1.02×` saturation).
+- **RQ1 & RQ3 Calibrated Forecasting (`prediction/forecaster.py`, `prediction/validate_rq1_rq3.py`):**
+  - On the **real Microsoft Azure Functions 2019 Day-1 trace** (`azure_real_2019`), `JointAdaptiveRQ3` calibrated cleanly across `0.80 / 0.90 / 0.95 / 0.99` targets (`84.67% / 91.97% / 95.62% / 96.35%` vs. `49.64%–61.31%` uncalibrated).
+  - Under resolution shift (`ramp`), per-resource RQ3 adaptation achieved **`94.89%`** joint coverage (vs. `71.53%` static and `68.61%` independent marginal) while avoiding unnecessary GPU interval inflation.
+- **Single-Node & Multi-Node Simulator (`autoscaling/simulator.py`):**
+  - On RTX 2050 `azure_like`, `TwoTimescaleJoint` achieved **`0%` SLO violations** and lowest P99 (`60.75 ms` vs. `199.48 ms` HPA and `307.62 ms` KEDA).
+  - On RTX 5060 Ti `azure_real_2019` (single-node and `3`-node multi-node with `20 s` node provisioning delay), `TwoTimescaleJoint` achieved the **lowest SLO violation rate** across all 6 policies (`0.0113` single-node; `0.3164` multi-node).
+- **Live Kubernetes (`k3s`) 6-Policy Benchmark (`results/rtx5060ti/k8s_all_policies.csv`):**
+  - Deployed on `k3s v1.37.3+k3s1` with `nvdp/nvidia-device-plugin` time-slicing (`nvidia.com/gpu: 8`), Prometheus, and in-cluster [kubernetes/operator.yaml](kubernetes/operator.yaml).
+  - Over a 45 s live burst (`3,286` requests, `0` errors), `K8s_TwoTimescaleOperator_InCluster_V2` achieved the **lowest mean SLO violation rate (`0.1796`, 32.4% lower than `HPA` `0.2656` and 48.4% lower than `KEDA` `0.3481`)**, **lowest mean P99 (`184.76 ms` vs. `218.50–311.04 ms`)**, **highest throughput (`69.24 req/s`)**, and **lowest GPU power (`38.60 W`)**.
 
 ---
 
@@ -38,13 +51,13 @@ Our autoscaler acts like a smart traffic manager with **two reaction speeds**:
 
 | Folder | What's Inside |
 |---|---|
-| `inference/` | AI image APIs: single-service (`api.py`) and split CPU (`cpu_preprocess_api.py`) + GPU (`gpu_server_api.py`) services with `/metrics` |
+| `inference/` | AI image APIs (`api.py`), split CPU (`cpu_preprocess_api.py`) + GPU (`gpu_server_api.py`) services with `/metrics`, and multi-model loader (`model_registry.py`: `resnet50`, `vit_b_16`) |
 | `monitoring/` | Live CPU, RAM, GPU utilization, VRAM, and power/energy collector (`telemetry.py`) |
-| `workload/` | Load testers (`benchmark_api.py`, `multi_replica_bench.py`), traffic trace generator (`trace_generator.py`), and live replay (`trace_replay.py`) |
-| `prediction/` | Joint CPU–GPU demand forecaster with adaptive conformal calibration (`forecaster.py`) |
-| `autoscaling/` | Two-timescale controller (`controller.py`), 5 baseline policies (`baselines.py`), simulator (`simulator.py`), and live validation (`validate_testbed.py`) |
-| `kubernetes/` | Kubernetes deployment manifests (`deployments.yaml`), GPU time-slicing config, Prometheus config, and autoscaling operator (`controller_operator.py`) |
-| `results/` | Collected CSV datasets and PNG charts (`results/charts/`) |
+| `workload/` | Load testers (`benchmark_api.py`, `multi_replica_bench.py`), synthetic & real Azure trace generator (`trace_generator.py`), and live replay (`trace_replay.py`) |
+| `prediction/` | Residual joint quantile forecaster with adaptive per-resource conformal calibration (`forecaster.py`) and RQ1/RQ3 validation suite (`validate_rq1_rq3.py`) |
+| `autoscaling/` | Two-timescale controller (`controller.py`), 5 baseline policies (`baselines.py`), single/multi-node simulator (`simulator.py`), and live validation (`validate_testbed.py`) |
+| `kubernetes/` | Kubernetes deployment manifests (`deployments.yaml`, `operator.yaml`), GPU time-slicing config, Prometheus config, and autoscaling operator (`controller_operator.py`) |
+| `results/` | Preserved RTX 2050 CSVs/PNGs (`results/`) and RTX 5060 Ti + `ViT-B/16` + real Azure + live `k3s` datasets & charts (`results/rtx5060ti/`) |
 
 ---
 
@@ -89,25 +102,26 @@ python workload/multi_replica_bench.py --max-g 3 --requests 90 --conc-per-replic
 # 3. Generate workload traces (or pass --azure-csv path/to/azure.csv for real traces)
 python workload/trace_generator.py --length-s 300 --scale-rps 0.85
 
-# 4. Evaluate the demand forecaster, autoscaling policies, and regenerate charts
+# 4. Evaluate the demand forecaster, RQ1/RQ3 validation, autoscaling policies, and charts
 python prediction/forecaster.py
+python prediction/validate_rq1_rq3.py
 python autoscaling/simulator.py
 python results/generate_charts.py
 ```
-Results and charts are saved inside `results/` and `results/charts/`.
+Results and charts are saved inside `results/` (`results/rtx5060ti/` for RTX 5060 Ti).
 
 ### Step 4: Test the Autoscaling Controller (Dry-Run)
 ```bash
-python kubernetes/controller_operator.py --smoke-test
+python kubernetes/controller_operator.py --smoke-test --profile rtx5060ti
 ```
 
 ### Step 5: Deploy on a Linux Kubernetes (`k3s`) GPU Cluster
 ```bash
-docker build -t gpu-autoscaling-inference:latest .
+docker build -t localhost:5000/gpu-autoscaling-inference:latest .
+docker push localhost:5000/gpu-autoscaling-inference:latest
 kubectl apply -f kubernetes/nvidia-time-slicing-config.yaml
 kubectl apply -f kubernetes/deployments.yaml
 kubectl apply -f kubernetes/prometheus-servicemonitor.yaml
-
-# Start the live two-timescale autoscaler (point --prom-url to your Prometheus service)
-python kubernetes/controller_operator.py --prom-url http://<prometheus-host>:9090
+kubectl apply -f kubernetes/prometheus-server.yaml
+kubectl apply -f kubernetes/operator.yaml
 ```

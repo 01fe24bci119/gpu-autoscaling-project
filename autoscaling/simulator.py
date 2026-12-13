@@ -381,6 +381,8 @@ if __name__ == "__main__":
     parser.add_argument("--max-nodes", type=int, default=1)
     parser.add_argument("--node-provision-s", type=int, default=30)
     parser.add_argument("--scale-trace", type=float, default=1.0)
+    parser.add_argument("--gpu-mem-gb", type=float, default=None, help="Override per-GPU VRAM limit in GB (e.g., 24.0)")
+    parser.add_argument("--model-mem-gb", type=float, default=None, help="Override per-replica model VRAM in GB")
     parser.add_argument("--workloads-dir", default=os.path.join(ROOT_DIR, "data", "workloads"))
     parser.add_argument("--hardware-trace", default=None)
     parser.add_argument("--out", default=os.path.join(ROOT_DIR, "results", "policy_comparison.csv"))
@@ -399,6 +401,11 @@ if __name__ == "__main__":
         )
         if args.lg_sec is not None:
             spec.l_g_sec = args.lg_sec
+
+    if args.gpu_mem_gb is not None:
+        spec.gpu_mem_limit_gb = args.gpu_mem_gb
+    if args.model_mem_gb is not None:
+        spec.m_model_gb = args.model_mem_gb
 
     traces = {
         k: os.path.join(args.workloads_dir, f"{k}_trace.csv")
