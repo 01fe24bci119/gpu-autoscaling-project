@@ -130,6 +130,67 @@ def run_rq3_ablation(traces: dict[str, str], out_csv: str, spec: ClusterSpec):
     return rows
 
 
+def run_rq1_multiseed_validation(traces: dict[str, str], out_csv: str, horizon: int = 3, seeds=(42, 43, 44, 45, 46)):
+    """Evaluate 5-seed mean +/- std joint coverage at 95% and 99% targets and during burst/shift regimes."""
+    rows = []
+    for trace_name, path in traces.items():
+        w_cpu, w_gpu, p_hr, raw_rows = load_trace_arrays(path)
+        mid = len(w_cpu) // 2
+        reg_by_t = {i: raw_rows[mid + i]["regime"] for i in range(len(raw_rows) - mid)}
+        for eps in (0.05, 0.01):
+            for method_name, kw, use_uncal in [
+                ("Uncalibrated", dict(adaptive=False, joint_calib=True), True),
+                ("JointStaticConformal", dict(adaptive=False, joint_calib=True), False),
+                ("JointAdaptiveRQ3", dict(adaptive=True, per_resource=True), False),
+            ]:
+                j_covs, stress_covs, w_cs, w_gs = [], [], [], []
+                for sd in seeds:
+                    fc = JointConformalForecaster(horizon=horizon, lag=10, epsilon=eps, seed=sd).fit(
+                        w_cpu[:mid], w_gpu[:mid], p_hr[:mid]
+                    )
+                    preds = fc.predict_series(w_cpu[mid:], w_gpu[mid:], p_hr[mid:], **kw)
+                    _, _, j_cov, wc, wg = _summarize_preds(preds, use_uncal=use_uncal)
+                    stress_sub = [p for p in preds if reg_by_t.get(p["target_t"]) in ("burst", "shift")]
+                    if stress_sub:
+                        if use_uncal:
+                            s_cov = float(
+                                np.mean(
+                                    [
+                                        (p["actual_cpu"] <= p["uncal_up_cpu"]) and (p["actual_gpu"] <= p["uncal_up_gpu"])
+                                        for p in stress_sub
+                                    ]
+                                )
+                            )
+                        else:
+                            s_cov = float(np.mean([p["joint_covered"] for p in stress_sub]))
+                    else:
+                        s_cov = j_cov
+                    j_covs.append(j_cov)
+                    stress_covs.append(s_cov)
+                    w_cs.append(wc)
+                    w_gs.append(wg)
+                rows.append({
+                    "trace": trace_name,
+                    "horizon_s": horizon,
+                    "target_coverage": round(1.0 - eps, 2),
+                    "method": method_name,
+                    "seeds": len(seeds),
+                    "joint_cov_mean": round(float(np.mean(j_covs)), 4),
+                    "joint_cov_std": round(float(np.std(j_covs)), 4),
+                    "stress_cov_mean": round(float(np.mean(stress_covs)), 4),
+                    "stress_cov_std": round(float(np.std(stress_covs)), 4),
+                    "mean_width_cpu": round(float(np.mean(w_cs)), 2),
+                    "mean_width_gpu": round(float(np.mean(w_gs)), 2),
+                })
+
+    os.makedirs(os.path.dirname(out_csv) or ".", exist_ok=True)
+    with open(out_csv, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run RQ1 & RQ3 forecaster validation.")
     parser.add_argument("--workloads-dir", default=os.path.join(ROOT_DIR, "results", "rtx5060ti", "workloads"))
@@ -151,6 +212,12 @@ def main():
     print("=== RQ3 ABLATION ===")
     for r in rq3:
         print(r)
+
+    ms = run_rq1_multiseed_validation(traces, os.path.join(args.out_dir, "rq1_multiseed_99_burst.csv"), horizon=3)
+    print("=== RQ1 5-SEED (95% & 99% + BURST) ===")
+    for r in ms:
+        if r["target_coverage"] == 0.99 or r["trace"] in ("burst", "ramp"):
+            print(r)
 
 
 if __name__ == "__main__":

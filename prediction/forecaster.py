@@ -164,15 +164,17 @@ class JointConformalForecaster:
         online_scores: list[float] = []
         results = []
         recent_err = []
+        method = "higher" if hasattr(np, "quantile") else "linear"
         for i in range(len(X)):
             if adaptive:
-                target_level = float(np.clip(1.0 - alpha_t, 0.50, 0.999))
                 pool_scores = (
                     np.concatenate([self.cal_scores, np.asarray(online_scores, dtype=np.float32)])
                     if online_scores
                     else self.cal_scores
                 )
-                q_base = float(np.quantile(pool_scores, target_level))
+                m_pool = len(pool_scores)
+                target_level = float(np.clip(np.ceil((m_pool + 1) * (1.0 - alpha_t)) / m_pool, 0.50, 1.0))
+                q_base = float(np.quantile(pool_scores, target_level, method=method))
                 q_cpu_t = q_base + (0.0 if aci_only else q_cpu_pid)
                 q_gpu_t = q_base + (0.0 if aci_only else q_gpu_pid)
             elif not joint_calib:
@@ -206,23 +208,23 @@ class JointConformalForecaster:
                     online_scores.pop(0)
 
                 burst_boost = 0.0 if aci_only else (0.03 if np.mean(recent_err) > 1.5 * self.epsilon else 0.0)
-                alpha_t = float(np.clip(alpha_t + gamma * (self.epsilon - err) - burst_boost, 0.002, 0.20))
+                alpha_t = float(np.clip(alpha_t + gamma * (self.epsilon - err) - burst_boost, 0.001, 0.25))
 
                 if not aci_only:
                     if per_resource:
                         if err_cpu > 0.0:
-                            q_cpu_pid = min(2.5, q_cpu_pid + 0.35 * max(0.2, sc_cpu - q_cpu_t))
+                            q_cpu_pid = min(3.5, q_cpu_pid + 0.50 * max(0.25, sc_cpu - q_cpu_t))
                         else:
                             q_cpu_pid = max(0.0, q_cpu_pid * 0.92 - 0.01)
                         if err_gpu > 0.0:
-                            q_gpu_pid = min(2.5, q_gpu_pid + 0.35 * max(0.2, sc_gpu - q_gpu_t))
+                            q_gpu_pid = min(3.5, q_gpu_pid + 0.50 * max(0.25, sc_gpu - q_gpu_t))
                         else:
                             q_gpu_pid = max(0.0, q_gpu_pid * 0.92 - 0.01)
                     else:
                         if err > 0.0:
-                            inc = 0.35 * max(0.2, score_i - max(q_cpu_t, q_gpu_t))
-                            q_cpu_pid = min(2.5, q_cpu_pid + inc)
-                            q_gpu_pid = min(2.5, q_gpu_pid + inc)
+                            inc = 0.50 * max(0.25, score_i - max(q_cpu_t, q_gpu_t))
+                            q_cpu_pid = min(3.5, q_cpu_pid + inc)
+                            q_gpu_pid = min(3.5, q_gpu_pid + inc)
                         else:
                             q_cpu_pid = max(0.0, q_cpu_pid * 0.92 - 0.01)
                             q_gpu_pid = max(0.0, q_gpu_pid * 0.92 - 0.01)

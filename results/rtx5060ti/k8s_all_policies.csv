@@ -1,7 +1,7 @@
-controller,seconds,total_completed,mean_throughput_rps,mean_p50_ms,mean_p95_ms,mean_p99_ms,tail_p99_ms,mean_slo_violation_rate,gpu_util_mean_pct,gpu_mem_max_mb,gpu_power_mean_w,sys_cpu_mean_pct
-K8s_HPA_Baseline,45,3286,65.69,79.13,272.67,291.93,544.26,0.2656,12.19,442.0,39.77,12.23
-K8s_KEDA,45,3286,66.6,107.14,295.79,311.04,585.25,0.3481,12.11,542.0,40.5,11.15
-K8s_PointHeadroom,45,3286,67.78,77.28,229.84,245.99,649.1,0.242,14.11,542.0,41.33,12.36
-K8s_IndependentQuantile,45,3286,67.07,87.48,253.56,266.88,657.23,0.2789,13.98,540.0,41.97,12.55
-K8s_MagicScalerStyle,45,3286,68.73,71.62,204.75,218.5,648.84,0.2061,12.9,1179.0,42.69,15.24
-K8s_TwoTimescaleOperator_InCluster_V2,45,3286,69.24,57.99,172.45,184.76,638.56,0.1796,14.45,1369.0,38.6,13.93
+controller,seconds,total_completed,mean_throughput_rps,mean_p50_ms,mean_p95_ms,mean_p99_ms,tail_p99_ms,mean_slo_violation_rate,gpu_util_mean_pct,gpu_mem_max_mb,gpu_power_mean_w,sys_cpu_mean_pct,gpu_energy_j_per_req,gpu_mem_gb_s,cpu_core_s
+K8s_HPA_Baseline,45,3286,65.69,79.13,272.67,291.93,544.26,0.2656,12.19,442.0,39.77,12.23,0.5935,21.16,95.97
+K8s_KEDA,45,3286,66.6,107.14,295.79,311.04,585.25,0.3481,12.11,542.0,40.5,11.15,0.5981,25.69,86.55
+K8s_PointHeadroom,45,3286,67.78,77.28,229.84,245.99,649.1,0.242,14.11,542.0,41.33,12.36,0.6041,25.4,94.99
+K8s_IndependentQuantile,45,3286,67.07,87.48,253.56,266.88,657.23,0.2789,13.98,540.0,41.97,12.55,0.62,25.6,97.43
+K8s_MagicScalerStyle,45,3286,68.73,71.62,204.75,218.5,648.84,0.2061,12.9,1179.0,42.69,15.24,0.6209,29.23,116.57
+K8s_TwoTimescaleOperator_InCluster_V2,45,3286,69.24,57.99,172.45,184.76,638.56,0.1796,14.45,1369.0,38.6,13.93,0.5584,45.6,105.96

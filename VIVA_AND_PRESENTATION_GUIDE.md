@@ -171,21 +171,24 @@ $$\Pr\left[ W_{\text{cpu}} \le \mu_c\,c \;\wedge\; W_{\text{gpu}} \le \mu_g(g) \
    - RTX 2050 `ResNet-50` (`g=1..3`): `62.83 → 96.71 → 100.72 req/s` (`1.60×`).
    - RTX 5060 Ti `ResNet-50` (`g=1..6`): `268.36 → 301.41 → 367.70 → 391.13 → 394.81 (1.47×) → 389.32 req/s` (kernel time `3.21×` slower at `g=6`, VRAM only `2,038 MB`).
    - RTX 5060 Ti `ViT-B/16` (`g=1..3`): `141.78 → 144.17 → 144.86 req/s` (`1.02×` saturation, kernel time `2.76×` slower).
-4. **RQ1 & RQ3 Forecasting (`azure_real` Day-1 Microsoft Azure Functions 2019 + `ramp` shift):**
+4. **RQ1 & RQ3 Forecasting (`azure_real` Day-1 Microsoft Azure Functions 2019 + `burst` + `ramp` shift):**
    - `azure_real` targets `0.80 / 0.90 / 0.95 / 0.99`: Uncalibrated `49.6%–61.3%` → `JointAdaptiveRQ3` **`84.67% / 91.97% / 95.62% / 96.35%`** (`100%` on bursts).
-   - `ramp` shift: `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `IndependentMarginal` gets `68.61%`, `PerResourceAdaptiveRQ3` recovers **`94.89%`** (`0.4804` SLO viol, narrower GPU width than shared PID).
-5. **Live `k3s` 6-Policy Comparison (45 s burst, `3,286` requests, `0` errors, [k8s_all_policies.csv](results/rtx5060ti/k8s_all_policies.csv)):**
-   - **`TwoTimescaleOperator_InCluster_V2`:** **SLO viol `0.1796`** (**32.4% lower than HPA `0.2656`**, **48.4% lower than KEDA `0.3481`**), **lowest mean P99 `184.76 ms`** (vs. `218.50–311.04 ms`), **highest throughput `69.24 req/s`**, **lowest GPU power `38.60 W`**.
-6. **Simulator (Real Azure 2019 & Multi-Node 3-Node `20 s` Provisioning):**
+   - **5-Seed (`42..46`) `99%` & Burst Validation ([rq1_multiseed_99_burst.csv](results/rtx5060ti/rq1_multiseed_99_burst.csv)):** `JointAdaptiveRQ3` achieves **`100.00% ± 0.00%`** (`azure_like`), **`98.83% ± 0.58%`** (`azure_real`, `3.3×` lower variance than static conformal `98.39% ± 1.93%`), **`99.71% ± 0.36%`** overall / **`99.26% ± 1.48%`** burst-only (`burst` at `99%` target, narrower than static), and **`96.93% ± 0.72%` / `97.52% ± 0.99%`** (`ramp` `95%`/`99%`).
+   - `ramp` shift RQ3 ablation ([rq3_adaptation_ablation.csv](results/rtx5060ti/rq3_adaptation_ablation.csv)): `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `IndependentMarginal` gets `68.61%`, `PerResourceAdaptiveRQ3` recovers **`95.62%`** (`0.4793` SLO viol, GPU width `87.86` tighter than `SharedBurstPID` `89.78`).
+5. **Live `k3s` 45 s Burst & 90 s Repeated Trials (`0` errors):**
+   - **45 s Burst (`3,286` requests, [k8s_all_policies.csv](results/rtx5060ti/k8s_all_policies.csv)) — `TwoTimescaleOperator_InCluster_V2`:** **SLO viol `0.1796`** (**32.4% lower than HPA `0.2656`**, **48.4% lower than KEDA `0.3481`**), **lowest mean P99 `184.76 ms`** (vs. `218.50–311.04 ms`), **highest throughput `69.24 req/s`**, **lowest GPU energy `0.5584 J/req` (`38.60 W`)** (with `gpu_mem_gb_s=45.60`, `cpu_core_s=105.96`).
+   - **90 s Multi-Regime Repeated Trials (`5,564` requests/trial, [k8s_90s_summary.csv](results/rtx5060ti/k8s_90s_summary.csv)):** `TwoTimescaleJoint` (3 trials) achieves **lowest GPU energy (`0.6697 ± 0.0158 J/req`)** and **power (`38.99 ± 0.92 W`)**, `0.1646 ± 0.0053` SLO viol (`mean_g=1.49 ± 0.11`, `mean_c=1.35 ± 0.06`), outperforming `MagicScalerStyle` (`0.1814` SLO viol, `0.7448 J/req`) and `KEDA` (`0.2970` SLO viol, `0.7259 J/req`), while `HPA` (3 trials) has `0.1437 ± 0.0036` SLO viol by holding `mean_c=2.37 ± 0.27` warm across waves via cooldown (`0.6846 ± 0.0226 J/req`).
+6. **Simulator Validation, Real Azure 2019, & Multi-Node (`3`-Node `20 s` Provisioning):**
+   - **60 s Live Testbed vs. Simulator Error ([simulator_vs_testbed_errors.csv](results/rtx5060ti/simulator_vs_testbed_errors.csv)):** **`0.218%` throughput MAPE** (`0.343 req/s` MAE), `0.008` SLO violation error, `26.33 ms` MedAE / `35.64 ms` MAE on P99 latency.
    - `azure_real` 1-node: **`0.0113`** SLO viol (lowest vs. `0.0182–0.1830`), `228.05 ms` P99, `0.3111 J/req`.
    - `azure_real` 3-node (`2.2×`, `515 req/s`): **`0.3164`** SLO viol (lowest vs. `0.3516–0.5110`).
    - `16 GB vs. 24 GB` check ([gpu_mem_16gb_vs_24gb.csv](results/rtx5060ti/gpu_mem_16gb_vs_24gb.csv)): Identical `ResNet-50` performance (`max_feasible_g = 6`, `0.0113` SLO viol) because compute saturates before 16 GB.
 
 ---
 
-## 5. Exact Live Demo Checklist (Run on Any Laptop)
+## 5. Exact Live Demo Playbook (What to Open, What to Run, & In What Order)
 
-### Setup Once Before Entering the Room
+### Step 0: One-Time Setup on Your Demo Laptop (Before Entering the Room)
 ```bash
 git clone https://github.com/01fe24bci119/gpu-autoscaling-project.git
 cd gpu-autoscaling-project
@@ -194,20 +197,45 @@ python -m venv .venv
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 pip install -r requirements.txt
 ```
-*(Pre-open `GPU_Autoscaling_Presentation.pptx`, `results/rtx5060ti/charts/`, and start `uvicorn inference.api:app --port 8000` in Terminal 1 so ResNet-50 weights are already warmed up.)*
 
-### During Demo (3 Live Commands)
-1. **Browser `http://127.0.0.1:8000/docs`** → `POST /predict` → upload `data/sample_447.jpg`, then `data/sample_1920.jpg`. Point out `decode_ms + preprocessing_ms` jumping ~7–8× while `inference_gpu_ms` stays flat.
-2. **Terminal 2 — RQ1 & RQ3 Live Check:**
+### Step 1: Open These 3 Windows Before Sir Starts
+1. **Window 1 — PowerPoint:** Open [GPU_Autoscaling_Presentation.pptx](GPU_Autoscaling_Presentation.pptx) on Slide 1.
+2. **Window 2 — Interactive Dashboard (`Terminal 1`):**
    ```bash
-   python prediction/validate_rq1_rq3.py
+   python dashboard/app.py
    ```
-   Point out `Uncalibrated` (~59%) vs. `JointAdaptiveRQ3` (`95.62%`) on `azure_real`, and `ramp` shift recovery (`71.5% → 94.9%`).
-3. **Terminal 2 — Two-Timescale Operator Dry-Run & Multi-Node Sim:**
+   Leave this terminal running and open **`http://127.0.0.1:8500`** in Chrome/Edge!
+3. **Window 3 — Second Terminal (`Terminal 2`):** Ready inside `gpu-autoscaling-project` (with `.venv` activated) for live CLI proof if Sir asks to see code/scripts run directly.
+
+---
+
+### Step 2: Exact Order to Present & Demo (Follow 1 → 6)
+
+1. **Slides 1–8 (`GPU_Autoscaling_Presentation.pptx`, ~3 min):**
+   - Explain the CPU–GPU coupling problem, shared-GPU saturation, two-timescale formulation, and RQ1/RQ3 conformal forecasting.
+2. **Switch to Browser → Dashboard Tab 2 (`Live CPU–GPU Coupling Demo`, ~1.5 min):**
+   - Click **`Run Live: sample_447.jpg (447×447)`** → wait 1–2s for the bars to appear.
+   - Then click **`Run Live: sample_1920.jpg (1920×1080)`** → wait 1–2s.
+   - **Point at the green comparison banner & bars:** *"Sir, this just ran real PyTorch inference live on this laptop. CPU decode+preprocess jumped ~7–8× on the 1080p photo while GPU inference stayed flat—proving why GPU-only autoscalers get fooled."*
+3. **Dashboard Tab 1 (`Live Kubernetes (k3s) Results`, ~1 min):**
+   - Point at the top KPI cards (`SLO Violation`, `Mean P99`, `GPU Energy/Req`, `Simulator Error`) and the 6-policy bar charts + 90-second repeated trial table.
+   - Say: *"These are real measurements from our lab RTX 5060 Ti `k3s` cluster with NVIDIA time-slicing and Prometheus."*
+4. **Dashboard Tab 3 (`Shared-GPU Curves`) & Tab 4 (`RQ1 / RQ3 & Simulator Validation`, ~1 min):**
+   - Tab 3: Show `ResNet-50` saturating at `g=4..5` (`1.47×`) vs. `ViT-B/16` saturating immediately at `g=1..2` (`1.02×`).
+   - Tab 4: Point at the 5-seed `95%` & `99%` coverage table (real Azure 2019), RQ3 ablation, `0.218%` throughput simulator error, and 16 GB vs. 24 GB VRAM check.
+5. **Dashboard Tab 5 (`Two-Timescale Operator Trace`, ~45 sec):**
+   - Click **`Run Live Forecaster + Controller Trace`** → show the step-by-step `(g, c)` scaling table running live on the real Azure Functions 2019 trace.
+6. **Optional Terminal 2 Proof (if Sir asks for raw CLI scripts, ~1 min):**
+   Run these two commands in order:
    ```bash
+   # 1. Raw RQ1 & RQ3 validation suite (5 seeds, 95% & 99%, real Azure 2019)
+   python prediction/validate_rq1_rq3.py
+
+   # 2. Raw Kubernetes operator dry-run + multi-node simulator (3 nodes, 20s node boot)
    python kubernetes/controller_operator.py --smoke-test --profile rtx5060ti --train-trace results/rtx5060ti/workloads/azure_real_trace.csv
    python autoscaling/simulator.py --profile rtx5060ti --max-nodes 3 --node-provision-s 20 --scale-trace 2.2 --workloads-dir results/rtx5060ti/workloads --out /tmp/demo_sim.csv
    ```
+7. **Finish on Slide 12 (`GPU_Autoscaling_Presentation.pptx`):** Summarize the 4 contributions and ask for questions.
 
 ---
 

@@ -78,6 +78,7 @@ def simulate_trace(
     policy_name: str,
     fixed_gc: tuple[int, int] | None = None,
     node_cooldown_sec: int = 20,
+    return_series: bool = False,
 ):
     """Simulate 1s control steps with pod startup delays L_g/L_c, GPU saturation, and optional multi-node provisioning."""
     controller = TwoTimescaleJointController(spec)
@@ -115,6 +116,7 @@ def simulate_trace(
     nodes_history = []
     gpu_util_history = []
     gpu_eff_history = []
+    per_step = []
 
     for row in trace_rows:
         t = int(row["t_sec"])
@@ -247,12 +249,20 @@ def simulate_trace(
             frac = min(1.0, max(0.05, (p99_ms - spec.slo_ms) / max(p99_ms, 1.0)))
             slo_viol_reqs += w_gpu * frac
 
-        total_energy_j += spec.expected_power_w(ready_g, ready_c, gpu_done, nodes=ready_nodes)
+        step_power_w = spec.expected_power_w(ready_g, ready_c, gpu_done, nodes=ready_nodes)
+        total_energy_j += step_power_w
         alloc_g = ready_g + len(pending_g_timers)
         total_mem_gb_s += alloc_g * spec.m_model_gb + ready_nodes * spec.m_runtime_gb
         total_cpu_core_s += ready_c * min(1.0, max(0.15, cpu_demand / max(cap_c, 1e-6)))
+        if return_series:
+            per_step.append({
+                "t_sec": t,
+                "sim_rps": round(gpu_done, 2),
+                "sim_p99_ms": round(p99_ms, 2),
+                "sim_power_w": round(step_power_w, 2),
+            })
 
-    return {
+    summary = {
         "policy": policy_name,
         "slo_violation_rate": round(slo_viol_reqs / max(total_reqs, 1.0), 4),
         "p95_latency_ms": round(_percentile(step_p99_latencies, 95), 2),
@@ -275,6 +285,9 @@ def simulate_trace(
         "mean_scaling_delay_s": round(float(np.mean(scale_up_delays)), 2) if scale_up_delays else 0.0,
         "mean_throughput_rps": round(float(np.mean(step_throughputs)), 2),
     }
+    if return_series:
+        summary["per_step"] = per_step
+    return summary
 
 
 def run_policy_comparison(

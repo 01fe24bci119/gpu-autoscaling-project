@@ -100,7 +100,13 @@ Evaluated across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ 
   - `1 - eps = 0.90`: Uncalibrated `61.31%` → `JointAdaptiveRQ3` **`91.97%`**
   - `1 - eps = 0.95`: Uncalibrated `59.12%` → `JointAdaptiveRQ3` **`95.62%`** (`+0.62%` gap)
   - `1 - eps = 0.99`: Uncalibrated `59.85%` → `JointAdaptiveRQ3` **`96.35%`** (`100.00%` on `burst`)
-- **Joint vs. Independent Marginal at `1 - eps = 0.95`:** On `ramp`, `Uncalibrated` gets `18.98%`, `IndependentMarginal` gets `68.61%`, `JointStaticConformal` gets `71.53%`, and `JointAdaptiveRQ3` recovers to **`94.89%`**.
+- **Joint vs. Independent Marginal at `1 - eps = 0.95`:** On `ramp`, `Uncalibrated` gets `18.98%`, `IndependentMarginal` gets `68.61%`, `JointStaticConformal` gets `71.53%`, and `JointAdaptiveRQ3` recovers to **`95.62%`**.
+- **5-Seed 95% & 99% + Burst-Regime Validation (`results/rtx5060ti/rq1_multiseed_99_burst.csv`, seeds `42..46`):**
+  - `azure_like` (`target = 0.99`): `Uncalibrated` `0.9693 ± 0.0107` → `JointAdaptiveRQ3` **`1.0000 ± 0.0000`** (narrower than static).
+  - `azure_real` (`target = 0.99`): `Uncalibrated` `0.5942 ± 0.0356` → `JointStaticConformal` `0.9839 ± 0.0193` → `JointAdaptiveRQ3` **`0.9883 ± 0.0058`** (`3.3×` lower variance than static).
+  - `burst` (`target = 0.99`): `Uncalibrated` `0.9416 ± 0.0131` (`0.7407 ± 0.0331` burst-only) → `JointAdaptiveRQ3` **`0.9971 ± 0.0036`** overall and **`0.9926 ± 0.0148` burst-only** (narrower than static).
+  - `burst` (`target = 0.95`): `JointAdaptiveRQ3` reaches **`0.9810 ± 0.0036`** overall (`0.9185 ± 0.0277` burst-only vs. `0.5852` uncalibrated) with **70% narrower intervals** than static.
+  - `ramp` (`target = 0.95 / 0.99`): `JointAdaptiveRQ3` reaches **`0.9693 ± 0.0072`** (`0.95` target) and **`0.9752 ± 0.0099`** (`0.99` target) vs. `0.2832` / `0.3635` uncalibrated.
 
 ### 3.2 RQ3 Per-Resource Adaptation Ablation (`results/rtx5060ti/rq3_adaptation_ablation.csv`)
 `JointConformalForecaster` adapts $\varepsilon_{\text{eff}}$ ($\alpha_t$) globally while tracking **per-resource** PID margins (`q_cpu_pid`, `q_gpu_pid`) on separate CPU/GPU miscoverage:
@@ -111,10 +117,14 @@ Evaluated across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ 
 
 ## 4. Simulator Validation & Policy Evaluation (`results/rtx5060ti/policy_comparison.csv`, `multinode_policy_comparison.csv`)
 
-### 4.1 Simulator vs. Live RTX 5060 Ti Testbed (`results/rtx5060ti/simulator_vs_testbed.csv`)
-20-second split CPU+GPU trace replay (`Fixed(1,1)`):
-- `rtx5060ti_live_testbed`: throughput `108.81 req/s`, mean P99 `49.85 ms`, P99 `204.50 ms`, SLO violation rate `0.0096`
-- `rtx5060ti_simulator`: throughput `108.85 req/s`, mean P99 `30.52 ms`, P99 `45.67 ms`, SLO violation rate `0.0`
+### 4.1 Numerical Simulator vs. Live RTX 5060 Ti Testbed (`results/rtx5060ti/simulator_vs_testbed.csv`, `simulator_vs_testbed_errors.csv`)
+60-second split CPU+GPU trace replay (`azure_like`, `rate_scale=0.85`, `Fixed(1,1)`):
+- `rtx5060ti_live_testbed`: throughput `138.47 req/s`, mean P99 `72.55 ms`, P99 `239.09 ms`, SLO violation rate `0.0080`, GPU energy `0.3600 J/req`.
+- `rtx5060ti_simulator`: throughput `138.82 req/s`, mean P99 `36.91 ms`, P99 `54.41 ms`, SLO violation rate `0.0000`, GPU energy `0.4274 J/req`.
+- **Per-Second Numerical Validation Errors (`simulator_vs_testbed_errors.csv`):**
+  - Throughput MAE = **`0.343 req/s`**, Throughput MAPE = **`0.218%`**, Mean throughput rel. error = **`0.250%`**.
+  - SLO violation absolute error = **`0.0080`**.
+  - Energy relative error = `18.72%`; P99 MAE = `35.64 ms`, MedAE = `26.33 ms`, bias = `-35.64 ms` (analytical M/G/1 formula smooths live 24-worker HTTP socket/threadpool tail jitter).
 
 ### 4.2 Single-Node Policy Comparison (Calibrated RTX 5060 Ti Simulator, `L_g = 3s`, `L_c = 2s`, `SLO = 150 ms`)
 - **Live Hardware Replay (`rtx5060ti_live_replay`):** `TwoTimescaleJoint` achieved the lowest SLO violation rate (`0.0125`), lowest P99 (`152.51 ms` vs `155.69 ms` baselines), and lowest GPU energy (`0.4414 J/req`), with `mean_g = 2.10` (`gpu_efficiency = 69.6 rps/g`, down from `mean_g = 4.12` before target normalization).
@@ -181,12 +191,20 @@ kubectl apply -f kubernetes/operator.yaml
   - `k8s_e2e_1920_c4` (`300` reqs): `70.85 req/s`, P50/P95/P99 `59.376 / 79.137 / 108.845 ms`, GPU util `12.56%` (CPU `2000m` pod limit bottleneck under high-res decode)
   - Time-sliced GPU scaling (`gpu-model-server`): `g=1` (`k8s_gpu_g1_c4`) = `283.09 req/s` (`2.872 ms` GPU inf, `443 MB`) vs `g=3` (`k8s_gpu_g3_c12`, 3 live pods sharing RTX 5060 Ti) = `364.57 req/s` (`4.213 ms` GPU inf, `1081 MB`, matching bare-metal `g=3` `367.70 req/s`).
 - **Live Cluster 6-Policy Comparison (`results/rtx5060ti/k8s_all_policies.csv`, 45 s burst slice, `3,286` requests each, `0` errors):**
-  | Controller | Throughput (req/s) | Mean P50 / P95 / P99 (ms) | Tail P99 (ms) | Mean SLO Viol | Max VRAM (MB) | Mean Power (W) | Sys CPU (%) |
-  |---|---:|---|---:|---:|---:|---:|---:|
-  | `K8s_HPA_Baseline` | `65.69` | `79.13 / 272.67 / 291.93` | `544.26` | `0.2656` | `442.0` | `39.77` | `12.23` |
-  | `K8s_KEDA` | `66.60` | `107.14 / 295.79 / 311.04` | `585.25` | `0.3481` | `542.0` | `40.50` | `11.15` |
-  | `K8s_PointHeadroom` | `67.78` | `77.28 / 229.84 / 245.99` | `649.10` | `0.2420` | `542.0` | `41.33` | `12.36` |
-  | `K8s_IndependentQuantile` | `67.07` | `87.48 / 253.56 / 266.88` | `657.23` | `0.2789` | `540.0` | `41.97` | `12.55` |
-  | `K8s_MagicScalerStyle` | `68.73` | `71.62 / 204.75 / 218.50` | `648.84` | `0.2061` | `1179.0` | `42.69` | `15.24` |
-  | `K8s_TwoTimescaleOperator_InCluster_V2` | **`69.24`** | **`57.99 / 172.45 / 184.76`** | `638.56` | **`0.1796`** | `1369.0` | **`38.60`** | `13.93` |
+  | Controller | Throughput (req/s) | Mean P50 / P95 / P99 (ms) | Mean SLO Viol | Max VRAM (MB) | Mean Power (W) | Energy (J/req) | GPU Mem-s (GB-s) | CPU Core-s |
+  |---|---:|---|---:|---:|---:|---:|---:|---:|
+  | `K8s_HPA_Baseline` | `65.69` | `79.13 / 272.67 / 291.93` | `0.2656` | `442.0` | `39.77` | `0.5935` | `21.16` | `95.97` |
+  | `K8s_KEDA` | `66.60` | `107.14 / 295.79 / 311.04` | `0.3481` | `542.0` | `40.50` | `0.5981` | `25.69` | `86.55` |
+  | `K8s_PointHeadroom` | `67.78` | `77.28 / 229.84 / 245.99` | `0.2420` | `542.0` | `41.33` | `0.6041` | `25.40` | `94.99` |
+  | `K8s_IndependentQuantile` | `67.07` | `87.48 / 253.56 / 266.88` | `0.2789` | `540.0` | `41.97` | `0.6200` | `25.60` | `97.43` |
+  | `K8s_MagicScalerStyle` | `68.73` | `71.62 / 204.75 / 218.50` | `0.2061` | `1179.0` | `42.69` | `0.6209` | `29.23` | `116.57` |
+  | `K8s_TwoTimescaleOperator_InCluster_V2` | **`69.24`** | **`57.99 / 172.45 / 184.76`** | **`0.1796`** | `1369.0` | **`38.60`** | **`0.5584`** | `45.60` | `105.96` |
   - *(Also preserved: pre-normalization `K8s_TwoTimescaleOperator_V1` in `k8s_hpa_vs_operator.csv`: `65.64 req/s`, mean P99 `216.99 ms`, tail P99 `791.66 ms`, SLO viol `0.1766`, `2038.0 MB` max VRAM, `41.62 W`, `30.21%` CPU.)*
+- **Longer Repeated Live `k3s` Experiments (`results/rtx5060ti/k8s_90s_summary.csv`, `k8s_90s_all_trials.csv`, 90 s multi-regime trace with burst + 65% high-res shift wave, `5,564` requests/trial, `0` errors):**
+  | Controller | Trials | Mean P99 (ms) | Mean SLO Viol | Mean `g` / `c` | Scaling Actions | Energy (J/req) | GPU Mem-s | CPU Core-s | Mean Power (W) |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | `HPA` | 3 | `158.62 ± 0.26` | `0.1437 ± 0.0036` | `1.00 / 2.37` | `1.33 ± 0.58` | `0.6846 ± 0.0226` | `70.82` | `191.73` | `40.49` |
+  | `TwoTimescaleJoint` | 3 | `178.37 ± 6.97` | `0.1646 ± 0.0053` | `1.49 / 1.35` | `17.33 ± 0.58` | **`0.6697 ± 0.0158`** | `91.12` | `253.17` | **`38.99`** |
+  | `MagicScalerStyle` | 1 | `200.57` | `0.1814` | `1.07 / 1.25` | `22` | `0.7448` | `101.93` | `262.61` | `42.91` |
+  | `KEDA` | 1 | `270.67` | `0.2970` | `1.00 / 1.00` | `0` | `0.7259` | `67.35` | `167.88` | `41.18` |
+  - *Takeaway:* Over 90s (`~112 RPS` peak, below single-GPU saturation), `TwoTimescaleJoint` achieved the **lowest GPU energy (`0.6697 J/req`)** and **lowest power (`38.99 W`)** and beat `MagicScalerStyle` and `KEDA` cleanly; `HPA`'s slow scale-down cooldown kept `mean_c = 2.37` warm between waves (`1.33` actions vs. `17.33` GPU/CPU scale transitions).

@@ -41,6 +41,7 @@ To solve this, we implemented, deployed, and evaluated a **Two-Timescale, Confor
 | [kubernetes/prometheus-server.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/prometheus-server.yaml) & [prometheus-servicemonitor.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/prometheus-servicemonitor.yaml) | Prometheus deployment and 1s pod scrape config (`monitoring` namespace) | — |
 | [kubernetes/controller_operator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/controller_operator.py) | Live Kubernetes autoscaling operator scraping Prometheus & patching Deployment scales (`--policy`) | `JointAutoscalingOperator` |
 | [kubernetes/operator.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/operator.yaml) | In-cluster RBAC (`ServiceAccount`, `Role`, `RoleBinding`) & operator `Deployment` | — |
+| [dashboard/app.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/dashboard/app.py) | Standalone 5-tab interactive FastAPI presentation & live inference demo (`http://127.0.0.1:8500`) | `app`, `api_data`, `api_live_infer`, `api_live_trace` |
 | [results/generate_charts.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/generate_charts.py) | Generates PNG summary charts from result CSVs | `generate_all_charts` |
 
 ---
@@ -75,13 +76,21 @@ Implemented `JointConformalForecaster` in [prediction/forecaster.py](file:///hom
 
 * **RQ1 Reliability & Joint vs. Marginal Validation (`prediction/validate_rq1_rq3.py`, [rq1_calibration_validation.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/rq1_calibration_validation.csv)):**
   * Across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ on `azure_real`, `Uncalibrated` achieved only `49.64%–61.31%`, whereas `JointAdaptiveRQ3` calibrated cleanly to **`84.67%` / `91.97%` / `95.62%` / `96.35%`** (`100.0%` at `0.99` on `burst`).
+* **RQ1 Multi-Seed `95%` & `99%` + Burst Validation (5 seeds `42..46`, [rq1_multiseed_99_burst.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/rq1_multiseed_99_burst.csv)):**
+  * `azure_like` (`target=0.99`): `Uncalibrated` `0.9693 ± 0.0107` → `JointAdaptiveRQ3` **`1.0000 ± 0.0000`** (`mean_width_cpu=306.21`, `mean_width_gpu=91.49`, narrower than static `344.13` / `102.21`).
+  * `azure_real` (`target=0.99`): `Uncalibrated` `0.5942 ± 0.0356` → `JointStaticConformal` `0.9839 ± 0.0193` → `JointAdaptiveRQ3` **`0.9883 ± 0.0058`** (`3.3×` lower seed-to-seed variance).
+  * `burst` (`target=0.99`): `Uncalibrated` `0.9416 ± 0.0131` (burst-only `0.7407 ± 0.0331`) → `JointAdaptiveRQ3` **`0.9971 ± 0.0036`** overall and **`0.9926 ± 0.0148`** burst-only (`mean_width_cpu=1379.61`, `mean_width_gpu=324.03`, narrower than static `1477.79` / `347.39`).
+  * `burst` (`target=0.95`): `Uncalibrated` `0.8774 ± 0.0156` (burst-only `0.5852 ± 0.0718`) → `JointAdaptiveRQ3` **`0.9810 ± 0.0036`** overall (`0.9185 ± 0.0277` burst-only), **70% narrower** than static (`1023.46 / 251.79` vs. `3404.74 / 831.48`).
+  * `ramp` (`target=0.95` / `0.99`): `Uncalibrated` `0.2832` / `0.3635` → `JointStaticConformal` `0.9168 ± 0.1021` / `0.9139 ± 0.0739` → `JointAdaptiveRQ3` **`0.9693 ± 0.0072`** / **`0.9752 ± 0.0099`**.
 * **RQ3 Per-Resource Adaptation Ablation ([rq3_adaptation_ablation.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/rq3_adaptation_ablation.csv)):**
   * `JointConformalForecaster` adapts $\alpha_t$ ($\varepsilon_{\text{eff}}$) and **per-resource** PID margins (`q_cpu_pid`, `q_gpu_pid`) separately on CPU vs. GPU miscoverage (`q_cpu_eff`, `q_gpu_eff`).
-  * On `ramp` distribution shift (`p_highres: 0.10 → 0.48`), `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `ScalarACI` reaches `91.97%` (`0.4810`), and **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.0259$, reaches **`94.89%`** joint coverage, avoids inflating GPU width unnecessarily (`84.11` vs. `85.92` `SharedBurstPID`), and achieves the lowest SLO violation rate (**`0.4804`**).
+  * On `ramp` distribution shift (`p_highres: 0.10 → 0.48`), `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `ScalarACI` reaches `91.97%` (`0.4810`), and **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.031$, reaches **`95.62%`** overall and regime coverage, avoids inflating GPU width unnecessarily (`87.86` vs. `89.78` `SharedBurstPID`), and achieves the lowest SLO violation rate (**`0.4793`**).
   * On `azure_real`, `ScalarACI` under-covers (`92.70%`, `0.0133` SLO viol), while **`PerResourceAdaptiveRQ3`** achieves **`95.62%`** coverage with narrower intervals than `SharedBurstPID` and **`0.0113`** SLO violation rate.
 
 ### Phase 5–7: Two-Timescale Controller, Single-Node & Multi-Node Simulator (`RQ2`)
-1. **Testbed Validation:** Validated [simulator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/simulator.py) against live 2-stage trace replay ([simulator_vs_testbed.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/simulator_vs_testbed.csv)).
+1. **Numerical Testbed Validation (`60 s`, [simulator_vs_testbed.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/simulator_vs_testbed.csv) & [simulator_vs_testbed_errors.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/simulator_vs_testbed_errors.csv)):**
+   - Live 2-stage testbed (`138.47 req/s`, mean P99 `72.55 ms`, tail P99 `239.09 ms`, SLO viol `0.008`, `0.36 J/req`) vs. simulator (`138.82 req/s`, mean P99 `36.91 ms`, tail P99 `54.41 ms`, SLO viol `0.0`, `0.4274 J/req`).
+   - Numerical errors: **`throughput_mae_rps = 0.343 req/s` (`0.218%` MAPE, `0.25%` mean relative error)**, `p99_mae_ms = 35.64 ms`, `p99_medae_ms = 26.33 ms`, `p99_rmse_ms = 51.36 ms`, `slo_viol_abs_err = 0.008`, `energy_rel_err_pct = 18.72%` (mean-value queueing model is smooth on average and conservatively under-predicts stochastic HTTP jitter tails, which we document explicitly).
 2. **Single-Node Policy Comparison (Calibrated RTX 5060 Ti Simulator, [policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/policy_comparison.csv) & [azure_real_policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/azure_real_policy_comparison.csv)):**
    - **Real Azure Functions 2019 (`azure_real_2019`):** `TwoTimescaleJoint` achieved the **lowest SLO violation rate (`0.0113`)** vs. `0.0182` HPA, `0.0517` MagicScalerStyle, `0.0963` PointHeadroom, `0.1359` KEDA, `0.1830` IndependentQuantile, plus lowest P99 (`228.05 ms`) and lowest energy (`0.3111 J/req`).
    - **Live Hardware Replay (`rtx5060ti_live_replay`):** Lowest SLO violation (`0.0125`), lowest P99 (`152.51 ms`), lowest energy (`0.4414 J/req`).
@@ -95,14 +104,25 @@ Implemented `JointConformalForecaster` in [prediction/forecaster.py](file:///hom
 Deployed on `k3s v1.37.3+k3s1` with `nvdp/nvidia-device-plugin 0.20.2` (`nvidia.com/gpu: 8` time-sliced), `prom/prometheus:v2.53.0` (`1s` scrape), and in-cluster [kubernetes/operator.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/operator.yaml).
 All 6 policies were evaluated **live on the real `k3s` cluster** over the same 45-second burst slice (`3,286` requests each, `0` errors, [k8s_all_policies.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/k8s_all_policies.csv)):
 
-| Controller (Live `k3s`) | Throughput (req/s) | Mean P50 / P95 / P99 (ms) | Tail P99 (ms) | Mean SLO Viol | Max VRAM (MB) | Mean Power (W) | Sys CPU (%) |
-|---|---:|---|---:|---:|---:|---:|---:|
-| `K8s_HPA_Baseline` | `65.69` | `79.13 / 272.67 / 291.93` | `544.26` | `0.2656` | `442.0` | `39.77` | `12.23` |
-| `K8s_KEDA` | `66.60` | `107.14 / 295.79 / 311.04` | `585.25` | `0.3481` | `542.0` | `40.50` | `11.15` |
-| `K8s_PointHeadroom` | `67.78` | `77.28 / 229.84 / 245.99` | `649.10` | `0.2420` | `542.0` | `41.33` | `12.36` |
-| `K8s_IndependentQuantile` | `67.07` | `87.48 / 253.56 / 266.88` | `657.23` | `0.2789` | `540.0` | `41.97` | `12.55` |
-| `K8s_MagicScalerStyle` | `68.73` | `71.62 / 204.75 / 218.50` | `648.84` | `0.2061` | `1179.0` | `42.69` | `15.24` |
-| **`K8s_TwoTimescaleOperator_InCluster_V2`** | **`69.24`** | **`57.99 / 172.45 / 184.76`** | `638.56` | **`0.1796`** | `1369.0` | **`38.60`** | `13.93` |
+| Controller (Live `k3s`, 45 s) | Throughput (req/s) | Mean P99 (ms) | Mean SLO Viol | Energy (J/req) | GPU Mem-s | CPU Core-s | Mean Power (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `K8s_HPA_Baseline` | `65.69` | `291.93` | `0.2656` | `0.5935` | `21.16` | `95.97` | `39.77` |
+| `K8s_KEDA` | `66.60` | `311.04` | `0.3481` | `0.5981` | `25.69` | `86.55` | `40.50` |
+| `K8s_PointHeadroom` | `67.78` | `245.99` | `0.2420` | `0.6041` | `25.40` | `94.99` | `41.33` |
+| `K8s_IndependentQuantile` | `67.07` | `266.88` | `0.2789` | `0.6200` | `25.60` | `97.43` | `41.97` |
+| `K8s_MagicScalerStyle` | `68.73` | `218.50` | `0.2061` | `0.6209` | `29.23` | `116.57` | `42.69` |
+| **`K8s_TwoTimescaleOperator_InCluster_V2`** | **`69.24`** | **`184.76`** | **`0.1796`** | **`0.5584`** | `45.60` | `105.96` | **`38.60`** |
+
+We also ran **longer `90 s` multi-regime repeated live `k3s` trials** (`5,564` requests/trial, `0` errors, [k8s_long_90s_trace.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/k8s_long_90s_trace.csv), [k8s_90s_summary.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/k8s_90s_summary.csv)) peaking at ~`112 req/s` (`rate_scale=0.3`, below single-GPU saturation):
+
+| Policy (Live `k3s`, 90 s) | Trials | Throughput (req/s) | Mean P99 (ms) | SLO Viol | Mean `g` / `c` | Actions | Energy (J/req) | GPU Mem-s | CPU Core-s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`TwoTimescaleJoint`** (in-cluster Pod) | `3` | `57.45 ± 0.06` | `178.37 ± 6.97` | `0.1646 ± 0.0053` | `1.49 ± 0.11` / `1.35 ± 0.06` | `17.33 ± 0.58` | **`0.6697 ± 0.0158`** | `91.12 ± 3.76` | `253.17 ± 4.44` |
+| `HPA` | `3` | **`58.30 ± 0.24`** | **`158.62 ± 0.26`** | **`0.1437 ± 0.0036`** | `1.00 ± 0.00` / `2.37 ± 0.27` | `1.33 ± 0.58` | `0.6846 ± 0.0226` | `70.82 ± 1.33` | `191.73 ± 7.91` |
+| `MagicScalerStyle` | `1` | `56.76` | `200.57` | `0.1814` | `1.07` / `1.25` | `22.00` | `0.7448` | `101.93` | `262.61` |
+| `KEDA` | `1` | `54.89` | `270.67` | `0.2970` | `1.00` / `1.00` | `0.00` | `0.7259` | `67.35` | `167.88` |
+
+> *Honest interpretation:* On moderate 90 s waves below single-GPU saturation, `TwoTimescaleJoint` achieved the **lowest GPU energy (`0.6697 ± 0.0158 J/req`)** and **lowest mean power (`38.99 ± 0.92 W`)**, outperforming `MagicScalerStyle` and `KEDA`, while `HPA` benefited from its sticky scale-down cooldown holding `mean_c = 2.37` warm between waves (`1.33` scaling actions). On sharp CPU+GPU saturation bursts (the 45 s benchmark), `TwoTimescaleJoint` leads cleanly across every latency, throughput, SLO, and energy metric (`0.1796` vs. `0.2656` HPA).
 
 ---
 

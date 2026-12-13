@@ -37,13 +37,16 @@ Full technical details and tables are documented in [PROJECT_DOCUMENTATION.md](P
   - RTX 5060 Ti (`ViT-B/16`, `g=1..3`): `141.78 → 144.17 → 144.86 req/s` (`1.02×` saturation).
 - **RQ1 & RQ3 Calibrated Forecasting (`prediction/forecaster.py`, `prediction/validate_rq1_rq3.py`):**
   - On the **real Microsoft Azure Functions 2019 Day-1 trace** (`azure_real_2019`), `JointAdaptiveRQ3` calibrated cleanly across `0.80 / 0.90 / 0.95 / 0.99` targets (`84.67% / 91.97% / 95.62% / 96.35%` vs. `49.64%–61.31%` uncalibrated).
-  - Under resolution shift (`ramp`), per-resource RQ3 adaptation achieved **`94.89%`** joint coverage (vs. `71.53%` static and `68.61%` independent marginal) while avoiding unnecessary GPU interval inflation.
-- **Single-Node & Multi-Node Simulator (`autoscaling/simulator.py`):**
+  - Across **5 seeds (`42..46`) at `99%` and burst regimes** (`rq1_multiseed_99_burst.csv`), `JointAdaptiveRQ3` achieved **`100.00% ± 0.00%`** (`azure_like`), **`98.83% ± 0.58%`** (`azure_real`, `3.3×` lower variance than static conformal), and **`99.71% ± 0.36%`** overall / **`99.26% ± 1.48%`** burst-only (`burst` at `99%` target, narrower than static).
+  - Under resolution shift (`ramp`), per-resource RQ3 adaptation achieved **`95.62%`** coverage (vs. `71.53%` static and `68.61%` independent marginal) while avoiding unnecessary GPU interval inflation (`0.4793` SLO viol).
+- **Single-Node & Multi-Node Simulator + Validation (`autoscaling/simulator.py`, `autoscaling/validate_testbed.py`):**
+  - **60 s live testbed vs. simulator check (`simulator_vs_testbed_errors.csv`):** **`0.218%` throughput MAPE** (`0.343 req/s` MAE), `0.008` SLO violation error, `26.33 ms` median P99 error (`35.64 ms` MAE).
   - On RTX 2050 `azure_like`, `TwoTimescaleJoint` achieved **`0%` SLO violations** and lowest P99 (`60.75 ms` vs. `199.48 ms` HPA and `307.62 ms` KEDA).
   - On RTX 5060 Ti `azure_real_2019` (single-node and `3`-node multi-node with `20 s` node provisioning delay), `TwoTimescaleJoint` achieved the **lowest SLO violation rate** across all 6 policies (`0.0113` single-node; `0.3164` multi-node).
-- **Live Kubernetes (`k3s`) 6-Policy Benchmark (`results/rtx5060ti/k8s_all_policies.csv`):**
+- **Live Kubernetes (`k3s`) Benchmarks (`results/rtx5060ti/k8s_all_policies.csv`, `k8s_90s_summary.csv`):**
   - Deployed on `k3s v1.37.3+k3s1` with `nvdp/nvidia-device-plugin` time-slicing (`nvidia.com/gpu: 8`), Prometheus, and in-cluster [kubernetes/operator.yaml](kubernetes/operator.yaml).
-  - Over a 45 s live burst (`3,286` requests, `0` errors), `K8s_TwoTimescaleOperator_InCluster_V2` achieved the **lowest mean SLO violation rate (`0.1796`, 32.4% lower than `HPA` `0.2656` and 48.4% lower than `KEDA` `0.3481`)**, **lowest mean P99 (`184.76 ms` vs. `218.50–311.04 ms`)**, **highest throughput (`69.24 req/s`)**, and **lowest GPU power (`38.60 W`)**.
+  - Over a **45 s live burst** (`3,286` requests, `0` errors), `K8s_TwoTimescaleOperator_InCluster_V2` achieved the **lowest mean SLO violation rate (`0.1796`, 32.4% lower than `HPA` `0.2656` and 48.4% lower than `KEDA` `0.3481`)**, **lowest mean P99 (`184.76 ms` vs. `218.50–311.04 ms`)**, **highest throughput (`69.24 req/s`)**, and **lowest GPU energy (`0.5584 J/req`, `38.60 W`)**.
+  - Over **90 s multi-regime repeated trials** (`3` trials × `5,564` requests, `0` errors), `TwoTimescaleJoint` achieved the **lowest GPU energy (`0.6697 ± 0.0158 J/req`)** and **power (`38.99 ± 0.92 W`)**, outperforming `MagicScalerStyle` (`0.1814` SLO viol) and `KEDA` (`0.2970`), while `HPA` held extra CPU pods warm via cooldown (`0.1437 ± 0.0036` SLO viol, `mean_c = 2.37`).
 
 ---
 
@@ -57,6 +60,7 @@ Full technical details and tables are documented in [PROJECT_DOCUMENTATION.md](P
 | `prediction/` | Residual joint quantile forecaster with adaptive per-resource conformal calibration (`forecaster.py`) and RQ1/RQ3 validation suite (`validate_rq1_rq3.py`) |
 | `autoscaling/` | Two-timescale controller (`controller.py`), 5 baseline policies (`baselines.py`), single/multi-node simulator (`simulator.py`), and live validation (`validate_testbed.py`) |
 | `kubernetes/` | Kubernetes deployment manifests (`deployments.yaml`, `operator.yaml`), GPU time-slicing config, Prometheus config, and autoscaling operator (`controller_operator.py`) |
+| `dashboard/` | Interactive 5-tab FastAPI presentation & live laptop demo (`app.py`, port `8500`) |
 | `results/` | Preserved RTX 2050 CSVs/PNGs (`results/`) and RTX 5060 Ti + `ViT-B/16` + real Azure + live `k3s` datasets & charts (`results/rtx5060ti/`) |
 
 ---
@@ -107,6 +111,9 @@ python prediction/forecaster.py
 python prediction/validate_rq1_rq3.py
 python autoscaling/simulator.py
 python results/generate_charts.py
+
+# 5. Launch the interactive presentation & live inference dashboard (http://127.0.0.1:8500)
+python dashboard/app.py
 ```
 Results and charts are saved inside `results/` (`results/rtx5060ti/` for RTX 5060 Ti).
 

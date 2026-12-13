@@ -1,0 +1,5 @@
+controller,trial,seconds,total_completed,errors,mean_throughput_rps,mean_p50_ms,mean_p95_ms,mean_p99_ms,tail_p99_ms,mean_slo_violation_rate,mean_g,max_g,mean_c,max_c,scaling_actions,gpu_efficiency_rps_per_g,gpu_util_mean_pct,gpu_mem_max_mb,gpu_power_mean_w,sys_cpu_mean_pct,gpu_energy_j_per_req,gpu_mem_gb_s,cpu_core_s
+HPA,1,90,5564,0,58.41,56.21,148.66,158.43,655.26,0.1445,1,1,2.64,4,1,58.41,11.45,781.0,39.11,12.89,0.6612,71.68,194.05
+HPA,2,90,5564,0,58.03,54.42,150.16,158.91,682.56,0.1468,1,1,2.36,4,2,58.03,12.01,778.0,40.48,12.12,0.6862,71.48,182.92
+HPA,3,90,5564,0,58.46,54.29,148.85,158.52,635.38,0.1397,1,1,2.11,3,1,58.46,12.25,772.0,41.89,13.21,0.7064,69.29,198.23
+MagicScalerStyle,1,90,5564,0,56.76,74.17,188.67,200.57,748.81,0.1814,1.07,2,1.25,2,22,53.05,13.01,1720.0,42.91,16.99,0.7448,101.93,262.61

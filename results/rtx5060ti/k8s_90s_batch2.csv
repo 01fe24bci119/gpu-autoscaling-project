@@ -1,0 +1,5 @@
+controller,trial,seconds,total_completed,errors,mean_throughput_rps,mean_p50_ms,mean_p95_ms,mean_p99_ms,tail_p99_ms,mean_slo_violation_rate,mean_g,max_g,mean_c,max_c,scaling_actions,gpu_efficiency_rps_per_g,gpu_util_mean_pct,gpu_mem_max_mb,gpu_power_mean_w,sys_cpu_mean_pct,gpu_energy_j_per_req,gpu_mem_gb_s,cpu_core_s
+TwoTimescaleJoint,1,90,5564,0,57.52,60.5,159.34,170.35,742.03,0.1591,1.46,3,1.35,3,17,39.4,13.52,1376.0,38.11,16.77,0.6546,90.81,256.48
+TwoTimescaleJoint,2,90,5564,0,57.41,66.4,171.34,182.88,737.2,0.1696,1.62,3,1.41,3,18,35.44,11.76,1367.0,38.9,16.22,0.6683,95.02,248.12
+TwoTimescaleJoint,3,90,5564,0,57.43,63.11,171.59,181.89,700.9,0.1652,1.4,3,1.29,3,17,41.02,11.06,1359.0,39.95,16.67,0.6862,87.52,254.91
+KEDA,1,90,5564,0,54.89,104.34,258.66,270.67,648.01,0.297,1,1,1,1,0,54.89,10.43,713.0,41.18,10.7,0.7259,67.35,167.88

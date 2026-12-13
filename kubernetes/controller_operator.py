@@ -5,6 +5,7 @@ from collections import deque
 import csv
 import json
 import os
+import signal
 import sys
 import time
 import urllib.parse
@@ -190,37 +191,46 @@ class JointAutoscalingOperator:
     def run_loop(self, interval_s: float = 1.0, max_steps: int | None = None, log_csv: str | None = None):
         step = 0
         history = []
-        while max_steps is None or step < max_steps:
-            obs_gpu = query_prometheus_scalar(
-                self.prom_url, 'sum(rate(inference_requests_total[10s]))', default=20.0
-            )
-            obs_pre_rps = query_prometheus_scalar(
-                self.prom_url, 'sum(rate(preprocess_requests_total[10s]))', default=obs_gpu
-            )
-            obs_cpu = query_prometheus_scalar(
-                self.prom_url, 'sum(rate(preprocess_work_units_total[10s]))', default=obs_gpu * 1.5
-            )
-            obs_phr = query_prometheus_scalar(
-                self.prom_url, 'avg(preprocess_highres_ratio)', default=0.15
-            )
-            obs_queue = max(0.0, obs_pre_rps - obs_gpu)
-            res = self.reconcile_once(obs_cpu, obs_gpu, obs_phr, step, obs_queue=obs_queue)
-            history.append({
-                "step": step,
-                "obs_cpu": round(obs_cpu, 3),
-                "obs_gpu": round(obs_gpu, 3),
-                "obs_phr": round(obs_phr, 4),
-                "target_g": res[0] if res else "",
-                "target_c": res[1] if res else "",
-            })
-            step += 1
-            time.sleep(interval_s)
-        if log_csv and history:
-            os.makedirs(os.path.dirname(log_csv) or ".", exist_ok=True)
-            with open(log_csv, "w", newline="") as f:
-                w = csv.DictWriter(f, fieldnames=list(history[0].keys()))
-                w.writeheader()
-                w.writerows(history)
+        stop_flag = {"stop": False}
+
+        def _handle_sig(_signum, _frame):
+            stop_flag["stop"] = True
+
+        signal.signal(signal.SIGTERM, _handle_sig)
+        signal.signal(signal.SIGINT, _handle_sig)
+        try:
+            while not stop_flag["stop"] and (max_steps is None or step < max_steps):
+                obs_gpu = query_prometheus_scalar(
+                    self.prom_url, 'sum(rate(inference_requests_total[10s]))', default=20.0
+                )
+                obs_pre_rps = query_prometheus_scalar(
+                    self.prom_url, 'sum(rate(preprocess_requests_total[10s]))', default=obs_gpu
+                )
+                obs_cpu = query_prometheus_scalar(
+                    self.prom_url, 'sum(rate(preprocess_work_units_total[10s]))', default=obs_gpu * 1.5
+                )
+                obs_phr = query_prometheus_scalar(
+                    self.prom_url, 'avg(preprocess_highres_ratio)', default=0.15
+                )
+                obs_queue = max(0.0, obs_pre_rps - obs_gpu)
+                res = self.reconcile_once(obs_cpu, obs_gpu, obs_phr, step, obs_queue=obs_queue)
+                history.append({
+                    "step": step,
+                    "obs_cpu": round(obs_cpu, 3),
+                    "obs_gpu": round(obs_gpu, 3),
+                    "obs_phr": round(obs_phr, 4),
+                    "target_g": res[0] if res else "",
+                    "target_c": res[1] if res else "",
+                })
+                step += 1
+                time.sleep(interval_s)
+        finally:
+            if log_csv and history:
+                os.makedirs(os.path.dirname(log_csv) or ".", exist_ok=True)
+                with open(log_csv, "w", newline="") as f:
+                    w = csv.DictWriter(f, fieldnames=list(history[0].keys()))
+                    w.writeheader()
+                    w.writerows(history)
 
 
 def main():

@@ -1,0 +1,2 @@
+profile,seconds,throughput_mae_rps,throughput_mape_pct,mean_throughput_rel_err_pct,p99_mae_ms,p99_medae_ms,p99_rmse_ms,mean_p99_bias_ms,slo_viol_abs_err,energy_live_j_per_req,energy_sim_j_per_req,energy_rel_err_pct
+rtx5060ti,60,0.343,0.218,0.25,35.64,26.33,51.36,-35.64,0.008,0.36,0.4274,18.72
