@@ -31,6 +31,49 @@ We built a **Two-Timescale, Conformal-Calibrated Joint Autoscaler**:
 
 ---
 
+### 1.5 Infrastructure & Baseline Technologies Explained (Docker, Kubernetes, HPA, KEDA, Prometheus)
+
+If a reviewer asks *"What is Docker/k3s/HPA/KEDA, and where exactly did you use each one?"*, here is the exact answer:
+
+#### A. Where We Used **Docker** (`Dockerfile`, `.dockerignore`)
+- **What Docker is:** A tool that packages Python, PyTorch, CUDA runtime libraries, ResNet-50 weights, and our source code into one reproducible container image so it runs identically on any Linux Kubernetes node.
+- **Where we used it:**
+  - [Dockerfile](Dockerfile) starts from `pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime`, installs `requirements.txt` (`fastapi`, `uvicorn`, `pillow`, `numpy`, `kubernetes`, etc.), pre-downloads `ResNet-50` weights into `/app/.torch-cache` (so pods don't re-download 98 MB on startup), and copies `inference/`, `monitoring/`, `prediction/`, `autoscaling/`, `workload/`, `kubernetes/`, and `data/workloads/`.
+  - We built this single image, tagged it `localhost:5000/gpu-autoscaling-inference:latest`, and pushed it to a local Docker registry (`registry:2` container `k3s-local-reg`) so `k3s` could pull it locally.
+  - **All 3 Kubernetes Pods use this same image**, just running different startup commands:
+    1. `cpu-preprocessor` runs `uvicorn inference.cpu_preprocess_api:app --port 8003`
+    2. `gpu-model-server` runs `uvicorn inference.gpu_server_api:app --port 8004`
+    3. `joint-autoscaling-operator` runs `python kubernetes/controller_operator.py ...`
+
+#### B. Where We Used **Kubernetes (`k3s`)** & Every Kubernetes Object We Created
+- **What Kubernetes (`k3s`) is:** A container orchestrator that runs pods, routes network traffic between them (`Service`), restarts crashed pods, exposes GPU hardware (`nvidia.com/gpu`), and dynamically changes replica counts (`Deployment` scaling). `k3s` (`v1.37.3+k3s1` with `containerd`) is a lightweight, full Kubernetes distribution ideal for single-node GPU servers.
+- **Exact Kubernetes objects deployed in our cluster:**
+  1. **`Deployment` (`cpu-preprocessor` & `gpu-model-server` in [kubernetes/deployments.yaml](kubernetes/deployments.yaml)):**
+     - `cpu-preprocessor`: CPU limit `2000m` (2 vCPUs), memory `2Gi`, readiness probe `/health` on port `8003`, `preStop: sleep 3` graceful shutdown, env `GPU_SERVER_URL=http://gpu-model-server:8004/infer`.
+     - `gpu-model-server`: `runtimeClassName: nvidia` (passes CUDA GPU into container), requests/limits **`nvidia.com/gpu: 1`**, CPU `2000m`, memory `4Gi`, readiness probe `/health` on port `8004`.
+  2. **`Service` (`cpu-preprocessor:8003` & `gpu-model-server:8004`):** Stable internal DNS + load-balancing across all ready replicas (`cpu-preprocessor` talks to `http://gpu-model-server:8004/infer` regardless of whether 1 or 6 GPU pods are running).
+  3. **`ConfigMap` (`nvidia-device-plugin-config` in [kubernetes/nvidia-time-slicing-config.yaml](kubernetes/nvidia-time-slicing-config.yaml)):** Configures `nvdp/nvidia-device-plugin` (`0.20.2`) for **GPU Time-Slicing** (`replicas: 8`), turning 1 physical RTX 5060 Ti into `nvidia.com/gpu: 8` schedulable slots so multiple `gpu-model-server` pods share the GPU concurrently.
+  4. **Monitoring Objects ([kubernetes/prometheus-server.yaml](kubernetes/prometheus-server.yaml), [kubernetes/prometheus-servicemonitor.yaml](kubernetes/prometheus-servicemonitor.yaml)):** `Namespace` (`monitoring`), `ServiceAccount`, `ClusterRole`, `ClusterRoleBinding`, `ConfigMap` (`scrape_interval: 1s` targeting `cpu-preprocessor` & `gpu-model-server`), `Deployment` (`prom/prometheus:v2.53.0`), and `Service` (`prometheus-operated:9090`).
+  5. **In-Cluster Operator Objects ([kubernetes/operator.yaml](kubernetes/operator.yaml)):** `ServiceAccount`, `Role` + `RoleBinding` (granting `get/list/watch/patch/update` on `apps/deployments` and `deployments/scale`), and `Deployment` (`joint-autoscaling-operator`).
+  6. **Built-in `metrics-server` + `HorizontalPodAutoscaler` (`HPA`):** Used only during the `K8s_HPA_Baseline` run (`kubectl autoscale deployment cpu-preprocessor --cpu-percent=50 --min=1 --max=6`).
+
+#### C. What Happens Inside Kubernetes During 1 Request & 1 Control Tick
+- **One Image Request:** `Client → Service (cpu-preprocessor:8003) → cpu-preprocessor Pod (decodes JPEG, resizes to 224×224, increments preprocess_work_units_total & preprocess_highres_ratio) → Service (gpu-model-server:8004) → gpu-model-server Pod (pinned H2D copy → CUDA ResNet-50 → Top-5 softmax, increments inference_requests_total) → JSON response`.
+- **One Operator Control Tick (every 1 second):** `Prometheus` scrapes `/metrics` from all pods → `joint-autoscaling-operator` queries Prometheus (`rate(inference_requests_total[10s])`, `rate(preprocess_work_units_total[10s])`, `avg(preprocess_highres_ratio)`) → `JointConformalForecaster` predicts `(W_cpu, W_gpu)` bounds at $t + L_g$ and $t + L_c$ → `TwoTimescaleJointController` picks `(g, c)` → calls `AppsV1Api.patch_namespaced_deployment_scale` if replicas changed.
+
+#### D. What Are **HPA**, **KEDA**, and the Other Baselines (in Simple Words)?
+1. **Kubernetes HPA (Horizontal Pod Autoscaler):**
+   - *What it is:* Kubernetes's built-in default autoscaler. It checks average pod CPU% (via `metrics-server`) every ~15 seconds and scales pods up/down to stay near a target utilization (e.g., 50% in `k3s` or 70% in `baselines.py`).
+   - *Why it struggled (`0.2656` SLO viol, `291.93 ms` P99):* It is **reactive** (waits until CPU is already overloaded) and **blind to GPU saturation / CPU–GPU coupling**.
+2. **KEDA (Kubernetes Event-Driven Autoscaler):**
+   - *What it is:* A popular open-source Kubernetes autoscaler that scales pods from event rates / queue length (e.g., HTTP requests/sec + queued requests) rather than just CPU%.
+   - *Why it struggled (`0.3481` SLO viol, `311.04 ms` P99 on `k3s`):* It scales purely from **request rate** (`obs_rps`) assuming uniform CPU cost per request (`1.8 × rps`), completely missing that `1920×1080` photos need **~7×** more CPU work!
+3. **`PointHeadroom`:** Forecasts the average (point) demand and adds a fixed `+20%` buffer. Fails during heavy bursts when true tail spikes exceed 20%.
+4. **`IndependentQuantile`:** Uses raw neural network upper-quantile predictions for CPU and GPU separately, without conformal calibration (`0.2789` SLO viol on `k3s`).
+5. **`MagicScalerStyle`:** Uses uncertainty-aware calibrated forecasting for GPU, but scales CPU reactively (`1.15 × obs_cpu`), so sudden resolution spikes still bottleneck CPU (`0.2061` SLO viol on `k3s` vs. our **`0.1796`**).
+
+---
+
 ## 2. Theory-to-Code Mapping (Exact Formula → File → Symbol)
 
 Reviewers love when you can point from a mathematical symbol straight to the exact file and function that implements it.
