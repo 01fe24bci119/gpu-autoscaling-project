@@ -297,8 +297,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
 
     <div class="card" id="card-90s" style="display:none;">
-      <h2>Longer Repeated Live k3s Experiments (90s Multi-Regime, Mean ± Std Across 3 Trials)</h2>
-      <p class="desc">Includes normal, burst (45% high-res), and resolution-shift burst (65% high-res) · 5,564 requests/trial</p>
+      <h2>Longer Live k3s Experiments (90s Multi-Regime: 3 Trials for HPA &amp; TwoTimescale, 1 Trial for KEDA &amp; MagicScaler)</h2>
+      <p class="desc">Includes normal, burst (45% high-res), and resolution-shift burst (65% high-res) · 5,564 requests/trial · TwoTimescale leads energy (0.6697 J/req); HPA lower SLO viol via warm CPU cooldown</p>
       <div id="tbl-k8s-90s"></div>
     </div>
 
@@ -370,10 +370,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div class="grid2">
       <div class="card">
         <h2>Numerical Simulator-vs-Testbed Validation (60s Live Replay)</h2>
+        <p class="desc">Strong throughput match (0.218% MAPE); P99 latency still has 35.64 ms MAE due to HTTP tail jitter</p>
         <div id="tbl-sim-err"></div>
       </div>
       <div class="card">
-        <h2>16 GB vs. 24 GB VRAM Capacity Sensitivity (<code>azure_real_2019</code>)</h2>
+        <h2>Parameterized Capacity Simulation: 16 GB Physical Testbed vs. 24 GB Target (<code>azure_real_2019</code>)</h2>
+        <p class="desc">Physical testbed is 16 GB RTX 5060 Ti; 24 GB is evaluated via parameterized capacity analysis</p>
         <div id="tbl-mem-24"></div>
       </div>
     </div>

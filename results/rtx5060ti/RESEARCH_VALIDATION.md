@@ -124,7 +124,7 @@ Evaluated across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ 
 - **Per-Second Numerical Validation Errors (`simulator_vs_testbed_errors.csv`):**
   - Throughput MAE = **`0.343 req/s`**, Throughput MAPE = **`0.218%`**, Mean throughput rel. error = **`0.250%`**.
   - SLO violation absolute error = **`0.0080`**.
-  - Energy relative error = `18.72%`; P99 MAE = `35.64 ms`, MedAE = `26.33 ms`, bias = `-35.64 ms` (analytical M/G/1 formula smooths live 24-worker HTTP socket/threadpool tail jitter).
+  - *Accuracy caveat:* Throughput agreement is strong (`0.218%` MAPE), whereas P99 latency still exhibits meaningful prediction error (`35.64 ms` MAE / `26.33 ms` MedAE) because the analytical queueing model smooths stochastic 24-worker HTTP socket/threadpool tail jitter.
 
 ### 4.2 Single-Node Policy Comparison (Calibrated RTX 5060 Ti Simulator, `L_g = 3s`, `L_c = 2s`, `SLO = 150 ms`)
 - **Live Hardware Replay (`rtx5060ti_live_replay`):** `TwoTimescaleJoint` achieved the lowest SLO violation rate (`0.0125`), lowest P99 (`152.51 ms` vs `155.69 ms` baselines), and lowest GPU energy (`0.4414 J/req`), with `mean_g = 2.10` (`gpu_efficiency = 69.6 rps/g`, down from `mean_g = 4.12` before target normalization).
@@ -151,7 +151,7 @@ Parsed via `workload/trace_generator.py --azure-csv` (`300 s`, rescaled to `[165
 ## 5. Known Limitations
 1. Residual target standardization (`dY = Y - Y_{t-1}`) and feature clipping fixed the non-stationary `ramp_5060ti` blowup and cut `TwoTimescaleJoint` light-load `mean_g` roughly in half (`4.65 → 2.83` on `azure_like`, `4.12 → 2.10` on `rtx5060ti_live_replay`), though short training/calibration splits (e.g., 120s `rtx5060ti_live_replay`) still limit slow-horizon conformal coverage (`86.36%–87.23%` vs. `95%` target).
 2. Unconstrained host CPU throughput (`mu_c = 686.5 req/s` on 16 threads) exceeds single-GPU capacity (`268.36 req/s`), so CPU bottlenecks appear primarily under high-resolution bursts or container CPU limits (`2000m` in Kubernetes).
-3. Live `k3s` testing compared `K8s_TwoTimescaleOperator` against `K8s_HPA_Baseline` on a 45 s burst slice using `ResNet-50` and NVIDIA time-slicing; multi-node node-provisioning and the remaining 4 baselines were evaluated in the calibrated simulator (`multinode_policy_comparison.csv`, `policy_comparison.csv`).
+3. Live `k3s` testing evaluated all 6 policies over the 45 s burst (`k8s_all_policies.csv`) and 4 policies over the 90 s wave (`k8s_90s_summary.csv`, with 3 trials for `HPA` & `TwoTimescaleJoint` vs. 1 trial each for `MagicScalerStyle` & `KEDA`) using `ResNet-50` on the physical **16 GB RTX 5060 Ti**; the `24 GB` target capacity (`gpu_mem_16gb_vs_24gb.csv`) and multi-node GPU node provisioning were evaluated via parameterized simulation rather than physical 24 GB / multi-node hardware.
 
 ---
 
@@ -200,11 +200,11 @@ kubectl apply -f kubernetes/operator.yaml
   | `K8s_MagicScalerStyle` | `68.73` | `71.62 / 204.75 / 218.50` | `0.2061` | `1179.0` | `42.69` | `0.6209` | `29.23` | `116.57` |
   | `K8s_TwoTimescaleOperator_InCluster_V2` | **`69.24`** | **`57.99 / 172.45 / 184.76`** | **`0.1796`** | `1369.0` | **`38.60`** | **`0.5584`** | `45.60` | `105.96` |
   - *(Also preserved: pre-normalization `K8s_TwoTimescaleOperator_V1` in `k8s_hpa_vs_operator.csv`: `65.64 req/s`, mean P99 `216.99 ms`, tail P99 `791.66 ms`, SLO viol `0.1766`, `2038.0 MB` max VRAM, `41.62 W`, `30.21%` CPU.)*
-- **Longer Repeated Live `k3s` Experiments (`results/rtx5060ti/k8s_90s_summary.csv`, `k8s_90s_all_trials.csv`, 90 s multi-regime trace with burst + 65% high-res shift wave, `5,564` requests/trial, `0` errors):**
+- **Longer Live `k3s` Experiments (`results/rtx5060ti/k8s_90s_summary.csv`, `k8s_90s_all_trials.csv`, 90 s multi-regime trace with burst + 65% high-res shift wave, `5,564` requests/trial, `0` errors; 3 repeated trials for `HPA` & `TwoTimescaleJoint`, 1 baseline trial each for `MagicScalerStyle` & `KEDA`):**
   | Controller | Trials | Mean P99 (ms) | Mean SLO Viol | Mean `g` / `c` | Scaling Actions | Energy (J/req) | GPU Mem-s | CPU Core-s | Mean Power (W) |
   |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-  | `HPA` | 3 | `158.62 ± 0.26` | `0.1437 ± 0.0036` | `1.00 / 2.37` | `1.33 ± 0.58` | `0.6846 ± 0.0226` | `70.82` | `191.73` | `40.49` |
+  | `HPA` | 3 | **`158.62 ± 0.26`** | **`0.1437 ± 0.0036`** | `1.00 / 2.37` | `1.33 ± 0.58` | `0.6846 ± 0.0226` | `70.82` | `191.73` | `40.49` |
   | `TwoTimescaleJoint` | 3 | `178.37 ± 6.97` | `0.1646 ± 0.0053` | `1.49 / 1.35` | `17.33 ± 0.58` | **`0.6697 ± 0.0158`** | `91.12` | `253.17` | **`38.99`** |
   | `MagicScalerStyle` | 1 | `200.57` | `0.1814` | `1.07 / 1.25` | `22` | `0.7448` | `101.93` | `262.61` | `42.91` |
   | `KEDA` | 1 | `270.67` | `0.2970` | `1.00 / 1.00` | `0` | `0.7259` | `67.35` | `167.88` | `41.18` |
-  - *Takeaway:* Over 90s (`~112 RPS` peak, below single-GPU saturation), `TwoTimescaleJoint` achieved the **lowest GPU energy (`0.6697 J/req`)** and **lowest power (`38.99 W`)** and beat `MagicScalerStyle` and `KEDA` cleanly; `HPA`'s slow scale-down cooldown kept `mean_c = 2.37` warm between waves (`1.33` actions vs. `17.33` GPU/CPU scale transitions).
+  - *Precise takeaway (note unequal trial counts — 3 vs. 1):* Over 90s (`~112 RPS` peak, below single-GPU saturation), **`HPA` achieved a lower SLO violation rate (`0.1437` vs. `0.1646`)** because HPA's scale-down cooldown kept `mean_c = 2.37` CPU pods warm between waves (`1.33` actions). `TwoTimescaleJoint` achieved the **lowest GPU energy (`0.6697 J/req`)** and **lowest power (`38.99 W`)** and outperformed `MagicScalerStyle` (`0.1814`) and `KEDA` (`0.2970`) on SLO violation rate. On the sharper 45 s burst (`k8s_all_policies.csv`), `TwoTimescaleJoint` leads all baselines across SLO violations (`0.1796`), P99 (`184.76 ms`), throughput, and energy.

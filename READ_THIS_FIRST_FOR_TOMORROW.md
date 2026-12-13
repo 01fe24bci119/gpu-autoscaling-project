@@ -36,7 +36,7 @@ Suppose suddenly 100 users upload **huge 1080p HD photos (`1920×1080`)** instea
 
 ### Our Solution (In 3 Simple Lines)
 We built a **smart traffic manager with two reaction speeds**:
-1. **The Forecaster (`prediction/forecaster.py`):** Predicts *both* CPU and GPU demand ahead of time, **not** as a single number, but as a **safe upper limit** with a mathematically tested guarantee (**95% or 99% coverage**). If bursts or huge photos suddenly hit, it widens its safety buffer automatically (**only on the chip that needs it!**).
+1. **The Forecaster (`prediction/forecaster.py`):** Predicts *both* CPU and GPU demand ahead of time, **not** as a single number, but as a **safe upper limit** using joint conformal calibration to target **95% or 99% coverage** (which we test empirically on real Azure traces, bursts, and shifts). If bursts or huge photos hit, it widens its safety buffer automatically (**only on the chip that needs it!**).
 2. **Slow Planner (`Stage 1` — GPU):** Looks **3–6 seconds ahead** using that safe upper limit and sets the number of GPU workers `g`, respecting VRAM limits and knowing that adding >4–5 workers on one GPU stops helping.
 3. **Fast Corrector (`Stage 2` — CPU):** Every **1 second**, adjusts the fast CPU workers `c` to absorb sudden waves of 1080p photos without wasting GPU memory.
 
@@ -60,7 +60,7 @@ If Sir asks *"What is X?"* or *"Why did you use Y?"*, use these exact 1-line ans
 | **MagicScalerStyle (Baseline 5)** | Uses calibrated uncertainty for GPU, but reacts slowly (`1.15×`) for CPU. | Good on GPU, but still gets caught off-guard when image resolution spikes CPU load. |
 | **P99 Latency** | The speed of the slowest 1% of requests (if 100 people upload photos, 99 get answers faster than this). | Our SLO target is **`150 ms`**. Any request slower than `150 ms` counts as an **SLO violation**. |
 | **Quantile Regression + Pinball Loss** | Training a small neural network to predict not just the average, but the **95th/99th worst-case bound**. | `_JointQuantileMLP` predicts both median and upper spread for CPU and GPU together. |
-| **Conformal Calibration (`RQ1`)** | A mathematical check on recent errors that adjusts the safety margin so it truly covers `95%` or `99%` of future traffic. | Takes the `max` error across CPU and GPU so **both** are safely covered at the same time. |
+| **Conformal Calibration (`RQ1`)** | A mathematical check on recent errors that adjusts the safety margin to target `95%` or `99%` joint coverage on new traffic. | Takes the `max` error across CPU and GPU so **both** are calibrated together, and we test empirical coverage across traces and shifts. |
 | **Adaptive Conformal + Per-Resource PID (`RQ3`)** | Automatically widens the buffer during bursts/shifts, and widens CPU and GPU buffers **separately**. | When only image resolution jumps (`ramp` trace), only CPU buffer grows—saving GPU pods! |
 
 ---
@@ -76,7 +76,7 @@ Open [GPU_Autoscaling_Presentation.pptx](GPU_Autoscaling_Presentation.pptx) and 
   > *"When a user sends an image to a Vision AI service, the CPU first decodes and resizes it, and then the GPU runs the model like ResNet-50. Existing autoscalers like Kubernetes HPA and KEDA fail in four ways: they scale CPU and GPU independently, they wrongly assume putting more pods on one GPU scales linearly, they ignore that GPU pods start slower than CPU pods, and they don't calibrate their safety margins."*
 
 * **Slide 3 (Research Questions & Objectives):**
-  > *"We structured our work around three research questions: RQ1 asks if conformal calibration can guarantee joint CPU–GPU coverage; RQ2 asks if two-timescale joint scaling beats independent autoscalers; and RQ3 asks how uncertainty margins should adapt during bursts and shifts."*
+  > *"We structured our work around three research questions: RQ1 asks if conformal calibration can produce well-calibrated joint CPU–GPU intervals; RQ2 asks if two-timescale joint scaling beats independent autoscalers; and RQ3 asks how uncertainty margins should adapt during bursts and shifts."*
 
 * **Slide 4 (System Architecture & Kubernetes):**
   > *"Here is our real system architecture. We split the service into two Dockerized FastAPI microservices on `k3s`: `cpu-preprocessor` and `gpu-model-server`, sharing one RTX 5060 Ti via NVIDIA time-slicing. Prometheus scrapes custom CPU-work and high-resolution ratio metrics every 1 second, and our in-cluster operator scales both deployments. We also fixed PyTorch's host-to-GPU memory transfer bottleneck using pinned memory and a dedicated GPU thread, dropping transfer delay from 291.9 milliseconds down to under 0.2 milliseconds."*
@@ -94,10 +94,10 @@ Open [GPU_Autoscaling_Presentation.pptx](GPU_Autoscaling_Presentation.pptx) and 
   > *"Our controller makes decisions at two speeds: Stage 1 plans slow GPU replicas `L_g` seconds ahead using the calibrated GPU bound, VRAM limit, and saturating throughput curve. Stage 2 adjusts fast CPU replicas `L_c` seconds ahead every second to handle sudden resolution shifts."*
 
 * **Slide 9 (Live Kubernetes `k3s` Results — Highlight This!):**
-  > *"This is our main live cluster result on `k3s` over a 45-second burst of 3,286 real requests with zero errors—plus longer 90-second repeated trials. In the 45-second burst, our in-cluster operator achieved the lowest SLO violation rate (**0.1796** — **32.4% better than HPA** and **48.4% better than KEDA**), the lowest mean P99 latency (**184.8 ms** vs. 291.9 ms HPA), highest throughput, and lowest GPU energy (**0.5584 J/req**). In 90-second repeated trials below GPU saturation, it again achieved the lowest GPU energy (**0.6697 J/req**) and beat MagicScalerStyle and KEDA on SLOs."*
+  > *"This is our main live cluster result on `k3s` over a 45-second burst of 3,286 real requests with zero errors—plus longer 90-second runs. In the 45-second burst, our in-cluster operator achieved the lowest SLO violation rate (**0.1796** — **32.4% better than HPA** and **48.4% better than KEDA**), lowest mean P99 (**184.8 ms** vs. 291.9 ms HPA), highest throughput, and lowest GPU energy (**0.5584 J/req**). In the 90-second runs (3 trials for our policy and HPA, 1 baseline trial each for MagicScalerStyle and KEDA), we achieved the lowest GPU energy (**0.6697 J/req**) and beat MagicScalerStyle and KEDA on SLOs, while HPA had lower SLO violations (`0.1437` vs `0.1646`) because its cooldown kept extra CPU pods warm between waves."*
 
 * **Slide 10 (Simulator, Real Azure & 16 vs 24 GB Check):**
-  > *"To study multi-node clusters with 20-second node boot delays, we validated our simulator against the live testbed (`0.218%` throughput error). On both 1-node and 3-node multi-node real Azure 2019 traces, our policy achieved the lowest SLO violations. We also verified 16 GB vs. 24 GB VRAM capacity—for ResNet-50 they behave identically because compute saturates at ~2 GB before memory fills."*
+  > *"To study multi-node clusters with 20-second node boot delays, we compared our simulator against the live testbed (`0.218%` throughput MAPE, though P99 still has ~`35.6 ms` MAE due to HTTP tail jitter). On both 1-node and 3-node multi-node real Azure 2019 traces, our policy achieved the lowest SLO violations. Note that our physical lab card is 16 GB RTX 5060 Ti (not a physical 24 GB GPU)—our 24 GB comparison is a parameterized capacity/simulation check showing ResNet-50 saturates compute at ~2 GB VRAM before either limit fills."*
 
 * **Slide 11 & 12 (Live Demo & Conclusion):**
   > *"I'll now show you the live interactive demo, and then summarize our four contributions."*
@@ -133,7 +133,7 @@ Then follow these **5 clicks** in front of Sir:
 * **"Why isn't Kubernetes/Docker running live on this laptop right now?"**
   → *"Sir, the `k3s` GPU cluster ran on our lab Ubuntu RTX 5060 Ti machine—all live cluster telemetry and logs from those 45s and 90s repeated runs are loaded directly in this dashboard. Here on the demo laptop, we are running live PyTorch inference, live RQ1/RQ3 conformal forecasting, and the live two-timescale controller trace."*
 * **"Proposal said 24 GB GPU, why did you test on 16 GB (RTX 5060 Ti)?"**
-  → *"The lab workstation has a 16 GB RTX 5060 Ti. Our code parameterizes the memory cap (`gpu_mem_limit_gb`), and we proved that 6 ResNet-50 pods only use 2 GB VRAM—so GPU compute saturates long before 16 GB or 24 GB fills up."*
+  → *"Let me clarify that cleanly: our physical hardware is a **16 GB RTX 5060 Ti** (not a physical 24 GB card). Our code parameterizes the memory cap (`gpu_mem_limit_gb`), so the 24 GB check is a parameterized capacity/simulation analysis—and because 6 ResNet-50 pods only use ~2 GB VRAM, compute saturates long before 16 GB or 24 GB fills."*
 * **"Why did GPU startup take 2.5–3.5 seconds instead of tens of seconds?"**
   → *"ResNet-50 is only 98 MB cached on NVMe SSD, so CUDA + model load genuinely takes 2.5 seconds. Tens-of-seconds delays happen when provisioning a whole new GPU node (`20 s`), which we evaluated in our multi-node simulator."*
 * **"Why didn't you make a 3rd pod for post-processing?"**
