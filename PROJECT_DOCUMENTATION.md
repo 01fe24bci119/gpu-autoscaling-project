@@ -73,6 +73,13 @@ Implemented `JointConformalForecaster` in [prediction/forecaster.py](file:///hom
   * `fast_Lc_2s`: `98.55%` overall (`92.86%` burst-only) with **56% narrower** GPU intervals than static.
 * **Non-stationary `ramp_5060ti` ([forecaster_eval.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/forecaster_eval.csv)):** Residual normalization cut `slow_Lg_6s` point error from `mae_cpu=1927.22 / mae_gpu=1573.71` down to **`52.57 / 26.66`** with `96.27%` adaptive coverage.
 
+* **RQ1 Reliability & Joint vs. Marginal Validation (`prediction/validate_rq1_rq3.py`, [rq1_calibration_validation.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/rq1_calibration_validation.csv)):**
+  * Across nominal targets $1-\varepsilon \in \{0.80, 0.90, 0.95, 0.99\}$ on `azure_real`, `Uncalibrated` achieved only `49.64%–61.31%`, whereas `JointAdaptiveRQ3` calibrated cleanly to **`84.67%` / `91.97%` / `95.62%` / `96.35%`** (`100.0%` at `0.99` on `burst`).
+* **RQ3 Per-Resource Adaptation Ablation ([rq3_adaptation_ablation.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/rq3_adaptation_ablation.csv)):**
+  * `JointConformalForecaster` adapts $\alpha_t$ ($\varepsilon_{\text{eff}}$) and **per-resource** PID margins (`q_cpu_pid`, `q_gpu_pid`) separately on CPU vs. GPU miscoverage (`q_cpu_eff`, `q_gpu_eff`).
+  * On `ramp` distribution shift (`p_highres: 0.10 → 0.48`), `StaticConformal` drops to `71.53%` (`0.5392` SLO viol), `ScalarACI` reaches `91.97%` (`0.4810`), and **`PerResourceAdaptiveRQ3`** tightens $\alpha_{\text{eff}} = 0.0259$, reaches **`94.89%`** joint coverage, avoids inflating GPU width unnecessarily (`84.11` vs. `85.92` `SharedBurstPID`), and achieves the lowest SLO violation rate (**`0.4804`**).
+  * On `azure_real`, `ScalarACI` under-covers (`92.70%`, `0.0133` SLO viol), while **`PerResourceAdaptiveRQ3`** achieves **`95.62%`** coverage with narrower intervals than `SharedBurstPID` and **`0.0113`** SLO violation rate.
+
 ### Phase 5–7: Two-Timescale Controller, Single-Node & Multi-Node Simulator (`RQ2`)
 1. **Testbed Validation:** Validated [simulator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/simulator.py) against live 2-stage trace replay ([simulator_vs_testbed.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/simulator_vs_testbed.csv)).
 2. **Single-Node Policy Comparison (Calibrated RTX 5060 Ti Simulator, [policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/policy_comparison.csv) & [azure_real_policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/azure_real_policy_comparison.csv)):**

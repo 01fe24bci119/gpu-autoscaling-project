@@ -74,7 +74,11 @@ class JointConformalForecaster:
         self.y_mean: np.ndarray | None = None
         self.y_std: np.ndarray | None = None
         self.cal_scores: np.ndarray | None = None
+        self.cal_scores_cpu: np.ndarray | None = None
+        self.cal_scores_gpu: np.ndarray | None = None
         self.base_q: float = 0.0
+        self.base_q_cpu: float = 0.0
+        self.base_q_gpu: float = 0.0
 
     def fit(self, w_cpu: np.ndarray, w_gpu: np.ndarray, p_hr: np.ndarray, epochs: int = 220):
         torch.manual_seed(self.seed)
@@ -115,12 +119,18 @@ class JointConformalForecaster:
             up_cal_np = anchor_cal + up_cal.numpy() * self.y_std + self.y_mean
 
         scale = np.maximum(up_cal_np - med_cal_np, 0.25 * self.y_std)
+        res_cal = (Y_cal - up_cal_np) / scale
         # Joint max normalized residual guarantees simultaneous P(W_cpu <= U_cpu AND W_gpu <= U_gpu) >= 1 - eps
-        scores = np.max((Y_cal - up_cal_np) / scale, axis=1)
+        scores = np.max(res_cal, axis=1)
         self.cal_scores = np.sort(scores)
+        self.cal_scores_cpu = np.sort(res_cal[:, 0])
+        self.cal_scores_gpu = np.sort(res_cal[:, 1])
         m = len(scores)
         level = min(1.0, np.ceil((m + 1) * (1.0 - self.epsilon)) / m)
-        self.base_q = float(np.quantile(self.cal_scores, level, method="higher" if hasattr(np, "quantile") else "linear"))
+        method = "higher" if hasattr(np, "quantile") else "linear"
+        self.base_q = float(np.quantile(self.cal_scores, level, method=method))
+        self.base_q_cpu = float(np.quantile(self.cal_scores_cpu, level, method=method))
+        self.base_q_gpu = float(np.quantile(self.cal_scores_gpu, level, method=method))
         return self
 
     def predict_series(
@@ -130,6 +140,9 @@ class JointConformalForecaster:
         p_hr: np.ndarray,
         adaptive: bool = True,
         gamma: float = 0.04,
+        per_resource: bool = True,
+        aci_only: bool = False,
+        joint_calib: bool = True,
     ):
         """Predict point + calibrated upper bounds over a trace, returning per-step dict list."""
         assert self.model is not None and self.cal_scores is not None
@@ -146,7 +159,8 @@ class JointConformalForecaster:
         scale = np.maximum(up_np - med_np, 0.25 * self.y_std)
 
         alpha_t = self.epsilon
-        q_pid = 0.0
+        q_cpu_pid = 0.0
+        q_gpu_pid = 0.0
         online_scores: list[float] = []
         results = []
         recent_err = []
@@ -158,39 +172,60 @@ class JointConformalForecaster:
                     if online_scores
                     else self.cal_scores
                 )
-                q_t = float(np.quantile(pool_scores, target_level)) + q_pid
+                q_base = float(np.quantile(pool_scores, target_level))
+                q_cpu_t = q_base + (0.0 if aci_only else q_cpu_pid)
+                q_gpu_t = q_base + (0.0 if aci_only else q_gpu_pid)
+            elif not joint_calib:
+                q_cpu_t = self.base_q_cpu
+                q_gpu_t = self.base_q_gpu
             else:
-                q_t = self.base_q
+                q_cpu_t = self.base_q
+                q_gpu_t = self.base_q
 
             point_cpu = float(max(0.0, med_np[i, 0]))
             point_gpu = float(max(0.0, med_np[i, 1]))
-            u_cpu = float(max(point_cpu, up_np[i, 0] + q_t * scale[i, 0]))
-            u_gpu = float(max(point_gpu, up_np[i, 1] + q_t * scale[i, 1]))
+            u_cpu = float(max(point_cpu, up_np[i, 0] + q_cpu_t * scale[i, 0]))
+            u_gpu = float(max(point_gpu, up_np[i, 1] + q_gpu_t * scale[i, 1]))
             y_cpu = float(Y[i, 0])
             y_gpu = float(Y[i, 1])
 
-            covered = (y_cpu <= u_cpu) and (y_gpu <= u_gpu)
+            err_cpu = 0.0 if y_cpu <= u_cpu else 1.0
+            err_gpu = 0.0 if y_gpu <= u_gpu else 1.0
+            covered = (err_cpu == 0.0) and (err_gpu == 0.0)
             err = 0.0 if covered else 1.0
             recent_err.append(err)
             if len(recent_err) > 10:
                 recent_err.pop(0)
 
             if adaptive:
-                score_i = max(
-                    (y_cpu - up_np[i, 0]) / scale[i, 0],
-                    (y_gpu - up_np[i, 1]) / scale[i, 1],
-                )
-                online_scores.append(float(score_i))
+                sc_cpu = float((y_cpu - up_np[i, 0]) / scale[i, 0])
+                sc_gpu = float((y_gpu - up_np[i, 1]) / scale[i, 1])
+                score_i = max(sc_cpu, sc_gpu)
+                online_scores.append(score_i)
                 if len(online_scores) > 40:
                     online_scores.pop(0)
 
-                # Adaptive Conformal + PID safety margin when sudden bursts cause miscoverage
-                burst_boost = 0.03 if np.mean(recent_err) > 1.5 * self.epsilon else 0.0
+                burst_boost = 0.0 if aci_only else (0.03 if np.mean(recent_err) > 1.5 * self.epsilon else 0.0)
                 alpha_t = float(np.clip(alpha_t + gamma * (self.epsilon - err) - burst_boost, 0.002, 0.20))
-                if err > 0.0:
-                    q_pid = min(2.5, q_pid + 0.35 * max(0.2, score_i - q_t))
-                else:
-                    q_pid = max(0.0, q_pid * 0.92 - 0.01)
+
+                if not aci_only:
+                    if per_resource:
+                        if err_cpu > 0.0:
+                            q_cpu_pid = min(2.5, q_cpu_pid + 0.35 * max(0.2, sc_cpu - q_cpu_t))
+                        else:
+                            q_cpu_pid = max(0.0, q_cpu_pid * 0.92 - 0.01)
+                        if err_gpu > 0.0:
+                            q_gpu_pid = min(2.5, q_gpu_pid + 0.35 * max(0.2, sc_gpu - q_gpu_t))
+                        else:
+                            q_gpu_pid = max(0.0, q_gpu_pid * 0.92 - 0.01)
+                    else:
+                        if err > 0.0:
+                            inc = 0.35 * max(0.2, score_i - max(q_cpu_t, q_gpu_t))
+                            q_cpu_pid = min(2.5, q_cpu_pid + inc)
+                            q_gpu_pid = min(2.5, q_gpu_pid + inc)
+                        else:
+                            q_cpu_pid = max(0.0, q_cpu_pid * 0.92 - 0.01)
+                            q_gpu_pid = max(0.0, q_gpu_pid * 0.92 - 0.01)
 
             results.append({
                 "target_t": int(idxs[i]),
@@ -204,6 +239,8 @@ class JointConformalForecaster:
                 "upper_gpu": round(u_gpu, 3),
                 "joint_covered": int(covered),
                 "alpha_eff": round(alpha_t, 4),
+                "q_cpu_eff": round(q_cpu_t, 3),
+                "q_gpu_eff": round(q_gpu_t, 3),
             })
         return results
 
