@@ -2,5 +2,6 @@
 __pycache__/
 *.pyc
 results/
-data/
+data/*
+!data/workloads/
 .git/

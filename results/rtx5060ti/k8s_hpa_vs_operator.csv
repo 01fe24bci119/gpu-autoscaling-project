@@ -1,0 +1,4 @@
+controller,seconds,total_completed,mean_throughput_rps,mean_p50_ms,mean_p95_ms,mean_p99_ms,tail_p99_ms,mean_slo_violation_rate,gpu_util_mean_pct,gpu_mem_max_mb,gpu_power_mean_w,sys_cpu_mean_pct
+K8s_HPA_Baseline,45,3286,65.69,79.13,272.67,291.93,544.26,0.2656,12.19,442.0,39.77,12.23
+K8s_TwoTimescaleOperator_V1,45,3286,65.64,67.68,199.0,216.99,791.66,0.1766,14.56,2038.0,41.62,30.21
+K8s_TwoTimescaleOperator_InCluster_V2,45,3286,69.24,57.99,172.45,184.76,638.56,0.1796,14.45,1369.0,38.6,13.93

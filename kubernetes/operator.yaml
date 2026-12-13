@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: joint-autoscaling-operator
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: joint-autoscaling-operator
+  namespace: default
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: joint-autoscaling-operator
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: joint-autoscaling-operator
+subjects:
+  - kind: ServiceAccount
+    name: joint-autoscaling-operator
+    namespace: default
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: joint-autoscaling-operator
+  namespace: default
+  labels:
+    app: joint-autoscaling-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: joint-autoscaling-operator
+  template:
+    metadata:
+      labels:
+        app: joint-autoscaling-operator
+    spec:
+      serviceAccountName: joint-autoscaling-operator
+      containers:
+        - name: operator
+          image: localhost:5000/gpu-autoscaling-inference:latest
+          imagePullPolicy: Always
+          command:
+            - "python"
+            - "kubernetes/controller_operator.py"
+            - "--namespace"
+            - "default"
+            - "--profile"
+            - "rtx5060ti"
+            - "--prom-url"
+            - "http://prometheus-operated.monitoring.svc.cluster.local:9090"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"

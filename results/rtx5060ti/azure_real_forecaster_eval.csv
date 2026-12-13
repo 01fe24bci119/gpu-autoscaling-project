@@ -1,0 +1,5 @@
+trace,trace_source,horizon,mode,target_coverage,mae_cpu,rmse_cpu,mae_gpu,rmse_gpu,pinball_cpu,pinball_gpu,uncalibrated_coverage,calibrated_coverage,mean_width_cpu,mean_width_gpu
+azure_real_2019,azure_functions_2019_d01,slow_Lg_3s,static_conformal,0.95,87.648,108.476,36.22,44.885,35.007,8.243,0.5912,1.0,306.991,117.431
+azure_real_2019,azure_functions_2019_d01,slow_Lg_3s,adaptive_conformal,0.95,87.648,108.476,36.22,44.885,35.007,8.243,0.5912,0.9562,239.413,91.515
+azure_real_2019,azure_functions_2019_d01,fast_Lc_2s,static_conformal,0.95,85.072,109.454,33.971,43.394,33.157,8.247,0.5507,0.971,210.167,79.177
+azure_real_2019,azure_functions_2019_d01,fast_Lc_2s,adaptive_conformal,0.95,85.072,109.454,33.971,43.394,33.157,8.247,0.5507,0.9565,205.721,77.463

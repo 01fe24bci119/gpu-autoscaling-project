@@ -26,6 +26,7 @@ def replay_trace(
     slo_ms: float = 150.0,
     max_workers: int = 16,
     server_pid: int | None = None,
+    baseline_cpu_ms: float = 2.713,
 ):
     img_447 = ensure_sample_image(os.path.join(ROOT_DIR, "data", "sample_447.jpg"), 447, 447)
     img_1080 = ensure_sample_image(os.path.join(ROOT_DIR, "data", "sample_1920.jpg"), 1920, 1080)
@@ -65,27 +66,40 @@ def replay_trace(
 
                 latencies = []
                 gpu_times = []
+                cpu_times = []
+                errors = 0
                 for fut in as_completed(futures):
-                    res = fut.result()
+                    try:
+                        res = fut.result()
+                    except Exception:
+                        errors += 1
+                        continue
                     latencies.append(float(res["client_ms"]))
                     if res["inference_gpu_ms"] != "":
                         gpu_times.append(float(res["inference_gpu_ms"]))
+                    if res["decode_ms"] != "" and res["preprocessing_ms"] != "":
+                        cpu_times.append(float(res["decode_ms"]) + float(res["preprocessing_ms"]))
 
                 elapsed = time.perf_counter() - win_start
                 if elapsed < 1.0:
                     time.sleep(1.0 - elapsed)
                 actual_win_s = time.perf_counter() - win_start
 
-                p99 = percentile(latencies, 99)
-                viol_rate = sum(1 for x in latencies if x > slo_ms) / len(latencies)
+                p99 = percentile(latencies, 99) if latencies else slo_ms
+                viol_rate = (sum(1 for x in latencies if x > slo_ms) + errors) / max(len(latencies) + errors, 1)
+                w_cpu_obs = sum(max(1.0, c_ms / max(baseline_cpu_ms, 0.1)) for c_ms in cpu_times) if cpu_times else float(len(latencies))
                 window_rows.append({
                     "t_sec": t_sec,
                     "target_rps": n_reqs,
                     "p_highres": p_hr,
                     "completed": len(latencies),
+                    "errors": errors,
                     "achieved_rps": round(len(latencies) / actual_win_s, 2),
-                    "p50_ms": round(statistics.median(latencies), 3),
-                    "p95_ms": round(percentile(latencies, 95), 3),
+                    "w_cpu_units": round(w_cpu_obs, 3),
+                    "w_gpu_units": float(len(latencies)),
+                    "cpu_ms_mean": round(statistics.mean(cpu_times), 3) if cpu_times else "",
+                    "p50_ms": round(statistics.median(latencies), 3) if latencies else "",
+                    "p95_ms": round(percentile(latencies, 95), 3) if latencies else "",
                     "p99_ms": round(p99, 3),
                     "slo_violation_rate": round(viol_rate, 4),
                     "gpu_inf_mean_ms": round(statistics.mean(gpu_times), 3) if gpu_times else "",

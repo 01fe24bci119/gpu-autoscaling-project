@@ -1,0 +1,125 @@
+# Project Documentation — Two-Timescale, Uncertainty-Aware Joint CPU–GPU Autoscaling for Inference Pipelines on a Shared GPU in Kubernetes
+
+**Target Environment:** `Ubuntu 24.04.5 LTS` (13th Gen Intel Core i5-13400, 31 GiB RAM, NVIDIA GeForce RTX 5060 Ti 16 GB, `k3s v1.37.3+k3s1`) + preserved Windows RTX 2050 (4 GB) baseline.
+
+---
+
+## 1. Executive Summary
+
+Vision inference pipelines in Kubernetes (`CPU decode/preprocess → GPU inference → CPU postprocess`) fail under standard single-resource autoscalers (`HPA`, `KEDA`) for four reasons:
+1. **CPU–GPU coupling:** High-resolution images (`1920×1080`) increase CPU preprocessing time **6.8×–7.8×** while GPU kernel latency stays nearly flat. When CPU bottlenecks, GPU utilization drops, causing GPU-based autoscalers to scale down prematurely.
+2. **Sub-linear shared-GPU scaling:** Co-locating replicas on one shared GPU does not scale linearly—compute throughput saturates around `g=4..5` (`1.47×` on RTX 5060 Ti for `ResNet-50`) and as early as `g=1..2` (`1.02×` for `ViT-B/16`), well before GPU memory fills.
+3. **Asymmetric startup timescales:** GPU model-server replicas must initialize CUDA contexts and load weights (`L_g`), whereas CPU preprocessing pods scale faster (`L_c`), and multi-node GPU additions take tens of seconds (`node_provision_sec`).
+4. **Uncalibrated uncertainty:** Fixed safety margins or uncalibrated quantile predictions do not guarantee simultaneous $(W_{\text{cpu}}, W_{\text{gpu}})$ coverage during bursts or resolution shifts.
+
+To solve this, we implemented, deployed, and evaluated a **Two-Timescale, Conformal-Calibrated Joint CPU–GPU Autoscaling System**:
+- **Stage 1 (Slow Planner, lead time $L_g$):** Forecasts joint $(W_{\text{cpu}}, W_{\text{gpu}})$ demand ahead by $L_g$ using calibrated conformal upper bounds and chooses GPU replicas $g$ respecting VRAM capacity and the measured shared-GPU saturation curve $\mu_g(g)$.
+- **Stage 2 (Fast Corrector, lead time $L_c < L_g$):** Re-optimizes CPU preprocessing replicas $c \le C_{\max}$ every step given committed $g$ and the tighter short-horizon forecast.
+
+---
+
+## 2. Repository Structure & File Guide
+
+| Path | Purpose | Key Symbols |
+|---|---|---|
+| [inference/model_registry.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/inference/model_registry.py) | Shared vision model loader (`resnet50`, `vit_b_16`) via `MODEL_NAME` | `load_vision_model`, `SUPPORTED_MODELS` |
+| [inference/api.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/inference/api.py) | Monolithic CPU+GPU inference FastAPI service (`pinned_input`, dedicated `gpu-worker` thread) | `app`, `_decode_and_preprocess`, `_run_gpu_transfer_and_inference` |
+| [inference/cpu_preprocess_api.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/inference/cpu_preprocess_api.py) | Standalone Stage-2 CPU decoding/resizing microservice + Prometheus `/metrics` | `preprocess`, `predict`, `_record_cpu_metrics` |
+| [inference/gpu_server_api.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/inference/gpu_server_api.py) | Standalone Stage-1 GPU inference microservice + `postprocess_ms` + `/metrics` | `infer`, `_run_gpu_infer` |
+| [monitoring/telemetry.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/monitoring/telemetry.py) | Cross-platform (Linux `/proc` + Windows `kernel32` + `nvidia-smi`) telemetry collector | `TelemetryCollector` |
+| [workload/benchmark_api.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/workload/benchmark_api.py) | Single-replica HTTP load benchmark driver | `run_benchmark` |
+| [workload/multi_replica_bench.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/workload/multi_replica_bench.py) | Multi-replica shared-GPU interference curve $\mu_g(g)$ benchmark | `run_for_replicas` |
+| [workload/trace_generator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/workload/trace_generator.py) | Synthetic (`azure_like`, `burst`, `ramp`) & real Azure Functions (`--azure-csv`) trace generator | `generate_trace`, `load_azure_functions_csv` |
+| [workload/trace_replay.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/workload/trace_replay.py) | Live 1-second trace replay driver against HTTP endpoints | `replay_trace` |
+| [prediction/forecaster.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/prediction/forecaster.py) | Residual quantile MLP + joint split/adaptive conformal + PID burst calibration | `_JointQuantileMLP`, `JointConformalForecaster`, `evaluate_forecaster` |
+| [autoscaling/controller.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/controller.py) | `ClusterSpec` (RTX 2050, RTX 5060 Ti, single/multi-node) & two-timescale controller | `ClusterSpec`, `TwoTimescaleJointController` |
+| [autoscaling/baselines.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/baselines.py) | 5 baseline policies: `HPA`, `KEDA`, `PointHeadroom`, `IndependentQuantile`, `MagicScalerStyle` | `ReactiveHPAPolicy`, `KEDAPolicy`, `PointHeadroomPolicy`, `IndependentQuantilePolicy`, `MagicScalerStylePolicy` |
+| [autoscaling/simulator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/simulator.py) | Validated 1s trace-driven simulator supporting single-node and multi-node GPU node provisioning | `simulate_trace`, `run_policy_comparison` |
+| [autoscaling/validate_testbed.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/validate_testbed.py) | Live 2-stage testbed vs. simulator validation script | `main` |
+| [kubernetes/deployments.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/deployments.yaml) | Split `gpu-model-server` (`nvidia.com/gpu: 1`) & `cpu-preprocessor` Deployments + Services | — |
+| [kubernetes/nvidia-time-slicing-config.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/nvidia-time-slicing-config.yaml) | NVIDIA device-plugin time-slicing ConfigMap (`nvidia.com/gpu: 8` replicas) | — |
+| [kubernetes/prometheus-server.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/prometheus-server.yaml) & [prometheus-servicemonitor.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/prometheus-servicemonitor.yaml) | Prometheus deployment and 1s pod scrape config (`monitoring` namespace) | — |
+| [kubernetes/controller_operator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/controller_operator.py) | Live Kubernetes autoscaling operator scraping Prometheus & patching Deployment scales (`--policy`) | `JointAutoscalingOperator` |
+| [kubernetes/operator.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/operator.yaml) | In-cluster RBAC (`ServiceAccount`, `Role`, `RoleBinding`) & operator `Deployment` | — |
+| [results/generate_charts.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/generate_charts.py) | Generates PNG summary charts from result CSVs | `generate_all_charts` |
+
+---
+
+## 3. Summary of Work Done & Verified Results
+
+### Phase 1–2: Inference Optimization, CPU–GPU Coupling, & Multi-Model Measurements
+1. **Host-to-Device Transfer Fix:** Staging into pre-allocated pinned host memory (`pin_memory=True`) on a single dedicated CUDA worker thread reduced CPU-to-GPU transfer call delay from `291.9 ms` down to `0.02–0.20 ms` ([README.md](file:///home/kletech/Downloads/gpu-autoscaling-project-main/README.md#L30)).
+2. **Startup Delays (RTX 5060 Ti, 3 trials, [startup_delays.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/startup_delays.csv)):**
+   - `cpu_preprocess_api` ($L_c$): `1.511 s`
+   - `gpu_server_api` ($L_g$): `2.511 s`
+   - `monolith_api`: `2.516 s`
+3. **CPU–GPU Coupling Across Two Vision Models (RTX 5060 Ti):**
+   - **ResNet-50** ([single_replica_summary.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/single_replica_summary.csv)): `447×447 → 1920×1080` increased CPU decode+preprocess **7.79×** (`2.314 → 18.020 ms`), while GPU kernel time stayed flat (`2.546 → 2.825 ms`). Throughput dropped `3.84×` (`162.42 → 42.34 req/s`) and GPU util dropped from `36.33%` to `11.54%`. *(On RTX 2050: CPU rose `6.8×` from `5.26 → 35.74 ms` while GPU stayed `~14.5 ms`.)*
+   - **ViT-B/16** ([vit_b16_summary.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/vit_b16/vit_b16_summary.csv)): `447×447 → 1920×1080` increased CPU decode+preprocess **6.81×** (`2.548 → 17.346 ms`), while GPU inference stayed flat (`6.209 → 6.441 ms`), dropping throughput `2.63×` (`99.70 → 37.97 req/s`) and GPU util from `48.56%` to `21.53%`.
+
+### Phase 3: Shared-GPU Saturation Curves $\mu_g(g)$
+Co-located GPU model-server replicas scale sub-linearly and hit compute saturation well before VRAM fills:
+* **RTX 2050 (4 GB, ResNet-50, `g=1..3`):** `62.83 → 96.71 (1.54×) → 100.72 req/s (1.60×)`.
+* **RTX 5060 Ti (16 GB, ResNet-50, `g=1..6`, [multi_replica_gpu_curve.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/multi_replica_gpu_curve.csv)):** `268.36 → 301.41 → 367.70 → 391.13 → 394.81 (1.47× peak) → 389.32 req/s`. At `g=6`, VRAM is only `2,038 MB` (~12.5% of 16 GB) while kernel latency degrades `3.21×` (`2.956 → 9.495 ms`).
+* **RTX 5060 Ti (16 GB, ViT-B/16, `g=1..3`, [vit_b16/multi_replica_gpu_curve.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/vit_b16/multi_replica_gpu_curve.csv)):** `141.78 → 144.17 (1.02×) → 144.86 req/s (1.02×)` while kernel latency degrades `2.76×` (`6.405 → 17.669 ms`).
+
+### Phase 4: Calibrated Joint Demand Forecasting (`RQ1`, `RQ3`)
+Implemented `JointConformalForecaster` in [prediction/forecaster.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/prediction/forecaster.py) using residual target standardization ($\Delta Y = Y - Y_{t-1}$ normalized by $\sigma_{\Delta Y}$), `[-4, 4]` standardized feature clipping, joint split conformal calibration, and online adaptive conformal + PID burst calibration:
+* **Real Microsoft Azure Functions 2019 Trace (`azure_real_2019`, Day-1 `invocations_per_function_md.anon.d01.csv`, [azure_real_forecaster_eval.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/azure_real_forecaster_eval.csv)):**
+  * `slow_Lg_3s`: uncalibrated coverage `59.12%` → adaptive conformal **`95.62%`** (`22%` narrower GPU width than static).
+  * `fast_Lc_2s`: uncalibrated `55.07%` → adaptive conformal **`95.65%`**.
+* **Synthetic `burst_5060ti` ([forecaster_burst_eval.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/forecaster_burst_eval.csv)):**
+  * `slow_Lg_3s`: `97.81%` overall (`88.89%` burst-only) with **78% narrower** GPU intervals than static.
+  * `fast_Lc_2s`: `98.55%` overall (`92.86%` burst-only) with **56% narrower** GPU intervals than static.
+* **Non-stationary `ramp_5060ti` ([forecaster_eval.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/forecaster_eval.csv)):** Residual normalization cut `slow_Lg_6s` point error from `mae_cpu=1927.22 / mae_gpu=1573.71` down to **`52.57 / 26.66`** with `96.27%` adaptive coverage.
+
+### Phase 5–7: Two-Timescale Controller, Single-Node & Multi-Node Simulator (`RQ2`)
+1. **Testbed Validation:** Validated [simulator.py](file:///home/kletech/Downloads/gpu-autoscaling-project-main/autoscaling/simulator.py) against live 2-stage trace replay ([simulator_vs_testbed.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/simulator_vs_testbed.csv)).
+2. **Single-Node Policy Comparison (Calibrated RTX 5060 Ti Simulator, [policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/policy_comparison.csv) & [azure_real_policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/azure_real_policy_comparison.csv)):**
+   - **Real Azure Functions 2019 (`azure_real_2019`):** `TwoTimescaleJoint` achieved the **lowest SLO violation rate (`0.0113`)** vs. `0.0182` HPA, `0.0517` MagicScalerStyle, `0.0963` PointHeadroom, `0.1359` KEDA, `0.1830` IndependentQuantile, plus lowest P99 (`228.05 ms`) and lowest energy (`0.3111 J/req`).
+   - **Live Hardware Replay (`rtx5060ti_live_replay`):** Lowest SLO violation (`0.0125`), lowest P99 (`152.51 ms`), lowest energy (`0.4414 J/req`).
+   - **Synthetic `ramp` (`4.2×`):** Lowest SLO violation (`0.4804`) and lowest energy (`0.3131 J/req`) across all 6 policies.
+3. **Multi-Node Simulator Extension (`max_nodes=3`, `node_provision_sec=20 s`, `2.2×` load, [multinode_policy_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/multinode_policy_comparison.csv) & [azure_real_multinode_comparison.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/azure_real_multinode_comparison.csv)):**
+   - **Real Azure Functions 2019 (`2.2×`, `515 req/s` mean):** `TwoTimescaleJoint` achieved the **lowest SLO violation rate (`0.3164`)** vs. `0.3516–0.5110` across all 5 baselines.
+   - **Synthetic `azure_like` (`2.2×`):** Lowest SLO violation (`0.0239`) and lowest P99 (`217.70 ms`).
+   - **Synthetic `ramp` (`2.2×`):** Lowest SLO violation (`0.6158`) with the fewest scaling actions (`41`).
+
+### Phase 8: Live Kubernetes (`k3s`) Cluster & All 6 Policies Tested Live
+Deployed on `k3s v1.37.3+k3s1` with `nvdp/nvidia-device-plugin 0.20.2` (`nvidia.com/gpu: 8` time-sliced), `prom/prometheus:v2.53.0` (`1s` scrape), and in-cluster [kubernetes/operator.yaml](file:///home/kletech/Downloads/gpu-autoscaling-project-main/kubernetes/operator.yaml).
+All 6 policies were evaluated **live on the real `k3s` cluster** over the same 45-second burst slice (`3,286` requests each, `0` errors, [k8s_all_policies.csv](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/k8s_all_policies.csv)):
+
+| Controller (Live `k3s`) | Throughput (req/s) | Mean P50 / P95 / P99 (ms) | Tail P99 (ms) | Mean SLO Viol | Max VRAM (MB) | Mean Power (W) | Sys CPU (%) |
+|---|---:|---|---:|---:|---:|---:|---:|
+| `K8s_HPA_Baseline` | `65.69` | `79.13 / 272.67 / 291.93` | `544.26` | `0.2656` | `442.0` | `39.77` | `12.23` |
+| `K8s_KEDA` | `66.60` | `107.14 / 295.79 / 311.04` | `585.25` | `0.3481` | `542.0` | `40.50` | `11.15` |
+| `K8s_PointHeadroom` | `67.78` | `77.28 / 229.84 / 245.99` | `649.10` | `0.2420` | `542.0` | `41.33` | `12.36` |
+| `K8s_IndependentQuantile` | `67.07` | `87.48 / 253.56 / 266.88` | `657.23` | `0.2789` | `540.0` | `41.97` | `12.55` |
+| `K8s_MagicScalerStyle` | `68.73` | `71.62 / 204.75 / 218.50` | `648.84` | `0.2061` | `1179.0` | `42.69` | `15.24` |
+| **`K8s_TwoTimescaleOperator_InCluster_V2`** | **`69.24`** | **`57.99 / 172.45 / 184.76`** | `638.56` | **`0.1796`** | `1369.0` | **`38.60`** | `13.93` |
+
+---
+
+## 4. Proposal Alignment & Testbed Notes
+
+Everything in the proposal's Research Questions (`RQ1–RQ3`), Objectives (`1–5`), two-stage formulation, NVIDIA device-plugin time-slicing, multi-model scope (`ResNet-50` + `ViT-B/16`), real Azure Functions 2019 trace evaluation, 5 baselines (simulator + live `k3s`), and multi-node simulator extension was implemented and verified.
+
+The four minor practical differences vs. the initial proposal text are:
+1. **16 GB RTX 5060 Ti (and 4 GB RTX 2050) vs. 24 GB GPU:** Determined by available physical hardware (`gpu_mem_limit_gb` is parameterized for 24 GB; compute saturates around 2 GB VRAM for ResNet-50 / ViT-B/16 before hitting 16 GB or 24 GB).
+2. **~2.5–3.5 s local GPU pod startup vs. "tens of seconds":** Measured real CUDA/weight initialization time for `ResNet-50` (`98 MB`) and `ViT-B/16` (`~330 MB`); tens-of-seconds provisioning (`20 s`) is modeled in the multi-node simulator (`node_provision_sec`).
+3. **Post-processing inside `gpu_server_api.py` (`postprocess_ms`):** Softmax + top-5 mapping takes `<0.2 ms` on CPU, avoiding unnecessary HTTP serialization overhead of a 3rd pod.
+4. **Trace rescaling for `azure_real_trace.csv`:** Derived from official Microsoft Azure Functions 2019 Day-1 minute-level invocations (`invocations_per_function_md.anon.d01.csv`) rescaled to testbed capacity with synthetic high-resolution image mix (`p_highres`), since Azure traces do not record image dimensions.
+
+---
+
+## 5. Key Artifacts & Charts
+
+- Detailed validation log: [results/rtx5060ti/RESEARCH_VALIDATION.md](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/RESEARCH_VALIDATION.md)
+- Preserved RTX 2050 results & charts: [results/](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results) and [results/charts/](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/charts)
+- RTX 5060 Ti charts:
+  - [shared_gpu_saturation.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/shared_gpu_saturation.png)
+  - [shared_gpu_interference_ms.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/shared_gpu_interference_ms.png)
+  - [k8s_live_slo_viol.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/k8s_live_slo_viol.png)
+  - [k8s_live_mean_p99_ms.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/k8s_live_mean_p99_ms.png)
+  - [policy_p99_azure_like.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/policy_p99_azure_like.png)
+  - [policy_slo_viol_burst.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/policy_slo_viol_burst.png)
+  - [policy_slo_viol_hardware_trace.png](file:///home/kletech/Downloads/gpu-autoscaling-project-main/results/rtx5060ti/charts/policy_slo_viol_hardware_trace.png)

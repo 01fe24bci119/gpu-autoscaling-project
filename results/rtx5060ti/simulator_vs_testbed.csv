@@ -1,0 +1,3 @@
+source,mean_throughput_rps,mean_p99_ms,p99_latency_ms,slo_violation_rate
+rtx5060ti_live_testbed,108.81,49.85,204.5,0.0096
+rtx5060ti_simulator,108.85,30.52,45.67,0.0

@@ -1,11 +1,16 @@
 
 import os
-
-# Store pretrained model weights on D:
-os.environ["TORCH_HOME"] = r"D:\torch-cache"
-
 import sys
 import time
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from inference.runtime_env import configure_torch_home
+
+configure_torch_home()
+
 import torch
 from PIL import Image
 from torchvision.models import resnet50, ResNet50_Weights

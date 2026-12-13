@@ -1,16 +1,23 @@
 
 import os
 import io
+import sys
 import time
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
-os.environ["TORCH_HOME"] = r"D:\torch-cache"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from inference.runtime_env import configure_torch_home
+
+configure_torch_home()
 
 import torch
 from PIL import Image
 from fastapi import FastAPI, File, UploadFile, HTTPException
-from torchvision.models import resnet50, ResNet50_Weights
+from inference.model_registry import load_vision_model
 
 
 # --------------------------------------------------
@@ -23,16 +30,12 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 # --------------------------------------------------
-# 2. Load ResNet-50 model & GPU worker resources
+# 2. Load vision model & GPU worker resources
 # --------------------------------------------------
 
-print("Loading ResNet-50...")
-
-weights = ResNet50_Weights.DEFAULT
-
-model = resnet50(weights=weights).eval().to(device)
-
-categories = weights.meta["categories"]
+model_name, model, weights, categories, _transforms = load_vision_model()
+print(f"Loading {model_name}...")
+model = model.to(device)
 
 # Dedicated single-thread executor keeps all CUDA calls on the same warmed OS thread
 # and prevents concurrent worker threads from stalling each other on the default stream.
@@ -88,7 +91,7 @@ def _warmup_gpu():
 
 gpu_executor.submit(_warmup_gpu).result()
 
-print("ResNet-50 loaded successfully on:", device)
+print(f"{model_name} loaded successfully on:", device)
 
 
 # --------------------------------------------------

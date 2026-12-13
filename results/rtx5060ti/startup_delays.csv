@@ -1,0 +1,13 @@
+service,trial,startup_s
+resnet50_cuda_model_load_warmup,1,2.531
+resnet50_cuda_model_load_warmup,2,2.462
+resnet50_cuda_model_load_warmup,3,2.458
+monolith_api,1,2.524
+monolith_api,2,2.511
+monolith_api,3,2.511
+cpu_preprocess_api (L_c),1,1.511
+cpu_preprocess_api (L_c),2,1.511
+cpu_preprocess_api (L_c),3,1.511
+gpu_server_api (L_g),1,2.511
+gpu_server_api (L_g),2,2.512
+gpu_server_api (L_g),3,2.511

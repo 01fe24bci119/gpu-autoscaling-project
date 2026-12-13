@@ -1,5 +1,6 @@
 """Generate clean summary PNG charts from results/*.csv using Pillow (no matplotlib required)."""
 
+import argparse
 import csv
 import os
 from PIL import Image, ImageDraw, ImageFont
@@ -56,55 +57,103 @@ def _draw_bar_chart(title: str, subtitle: str, labels: list[str], values: list[f
     return out_path
 
 
-def main():
-    os.makedirs(CHARTS_DIR, exist_ok=True)
+def generate_all_charts(results_dir: str, charts_dir: str, hardware_label: str = "RTX 2050"):
+    os.makedirs(charts_dir, exist_ok=True)
 
     # 1. Shared-GPU Saturation Curve mu_g(g)
-    curve = _load_csv(os.path.join(RESULTS_DIR, "multi_replica_gpu_curve.csv"))
+    curve = _load_csv(os.path.join(results_dir, "multi_replica_gpu_curve.csv"))
+    g_list = ",".join(r["replicas_g"] for r in curve)
     _draw_bar_chart(
-        "Shared-GPU Saturating Throughput mu_g(g) - RTX 2050",
-        "Sub-linear scaling across co-located GPU replicas (g=1,2,3)",
+        f"Shared-GPU Saturating Throughput mu_g(g) - {hardware_label}",
+        f"Sub-linear scaling across co-located GPU replicas (g={g_list})",
         [f"g={r['replicas_g']}" for r in curve],
         [float(r["mu_g_rps"]) for r in curve],
         "req/s",
-        os.path.join(CHARTS_DIR, "shared_gpu_saturation.png"),
-        colors=[(59, 130, 246), (16, 185, 129), (245, 158, 11)],
+        os.path.join(charts_dir, "shared_gpu_saturation.png"),
+        colors=[(59, 130, 246), (16, 185, 129), (245, 158, 11), (139, 92, 246), (236, 72, 153), (239, 68, 68)],
     )
 
     # 2. GPU Inference Latency Interference across g
     _draw_bar_chart(
-        "Shared-GPU Kernel Latency Interference - RTX 2050",
+        f"Shared-GPU Kernel Latency Interference - {hardware_label}",
         "Mean inference_gpu_ms rises as co-located replicas compete for GPU",
         [f"g={r['replicas_g']}" for r in curve],
         [float(r["inference_gpu_mean_ms"]) for r in curve],
         "ms",
-        os.path.join(CHARTS_DIR, "shared_gpu_interference_ms.png"),
-        colors=[(99, 102, 241), (249, 115, 22), (220, 38, 38)],
+        os.path.join(charts_dir, "shared_gpu_interference_ms.png"),
+        colors=[(99, 102, 241), (249, 115, 22), (220, 38, 38), (185, 28, 28), (153, 27, 27), (127, 29, 29)],
     )
 
     # 3. Policy Comparison on Azure-like Trace (P99 Latency)
-    pol_rows = [r for r in _load_csv(os.path.join(RESULTS_DIR, "policy_comparison.csv")) if r["trace"] == "azure_like"]
-    _draw_bar_chart(
-        "Policy P99 Latency Comparison (azure_like trace)",
-        "Lower is better; SLO target = 150 ms",
-        [r["policy"] for r in pol_rows],
-        [float(r["p99_latency_ms"]) for r in pol_rows],
-        "ms",
-        os.path.join(CHARTS_DIR, "policy_p99_azure_like.png"),
-    )
+    pol_all = _load_csv(os.path.join(results_dir, "policy_comparison.csv"))
+    pol_rows = [r for r in pol_all if r["trace"] == "azure_like"]
+    if pol_rows:
+        _draw_bar_chart(
+            f"Policy P99 Latency Comparison (azure_like trace) - {hardware_label}",
+            "Lower is better; SLO target = 150 ms (Simulator)",
+            [r["policy"] for r in pol_rows],
+            [float(r["p99_latency_ms"]) for r in pol_rows],
+            "ms",
+            os.path.join(charts_dir, "policy_p99_azure_like.png"),
+        )
 
     # 4. Policy SLO Violation Rate on Burst Trace
-    burst_rows = [r for r in _load_csv(os.path.join(RESULTS_DIR, "policy_comparison.csv")) if r["trace"] == "burst"]
-    _draw_bar_chart(
-        "Policy SLO Violation Rate (burst trace)",
-        "Fraction of requests violating P99 > 150 ms SLO",
-        [r["policy"] for r in burst_rows],
-        [float(r["slo_violation_rate"]) * 100.0 for r in burst_rows],
-        "%",
-        os.path.join(CHARTS_DIR, "policy_slo_viol_burst.png"),
-    )
+    burst_rows = [r for r in pol_all if r["trace"] == "burst"]
+    if burst_rows:
+        _draw_bar_chart(
+            f"Policy SLO Violation Rate (burst trace) - {hardware_label}",
+            "Fraction of requests violating P99 > 150 ms SLO (Simulator)",
+            [r["policy"] for r in burst_rows],
+            [float(r["slo_violation_rate"]) * 100.0 for r in burst_rows],
+            "%",
+            os.path.join(charts_dir, "policy_slo_viol_burst.png"),
+        )
 
-    print("Charts generated in:", CHARTS_DIR)
+    # 5. Policy SLO Violation Rate on Hardware Replay Trace (if present)
+    hw_rows = [r for r in pol_all if r.get("trace_source") == "hardware_trace"]
+    if hw_rows:
+        _draw_bar_chart(
+            f"Policy SLO Violation Rate (Live Hardware Trace) - {hardware_label}",
+            "Evaluated on 120s split CPU+GPU hardware replay trace (SLO = 150 ms)",
+            [r["policy"] for r in hw_rows],
+            [float(r["slo_violation_rate"]) * 100.0 for r in hw_rows],
+            "%",
+            os.path.join(charts_dir, "policy_slo_viol_hardware_trace.png"),
+        )
+
+    # 6. Live Kubernetes (k3s) 6-Policy Comparison (if present)
+    k8s_csv = os.path.join(results_dir, "k8s_all_policies.csv")
+    if os.path.isfile(k8s_csv):
+        k8s_rows = _load_csv(k8s_csv)
+        short_lbl = lambda n: n.replace("K8s_TwoTimescaleOperator_InCluster_V2", "TwoTimescaleV2").replace("K8s_", "").replace("_Baseline", "")
+        _draw_bar_chart(
+            f"Live Kubernetes (k3s) Burst SLO Violation Rate - {hardware_label}",
+            "45s burst slice (3,286 reqs, 0 errors, SLO = 150 ms, live Prometheus)",
+            [short_lbl(r["controller"]) for r in k8s_rows],
+            [float(r["mean_slo_violation_rate"]) * 100.0 for r in k8s_rows],
+            "%",
+            os.path.join(charts_dir, "k8s_live_slo_viol.png"),
+        )
+        _draw_bar_chart(
+            f"Live Kubernetes (k3s) Mean P99 Latency - {hardware_label}",
+            "45s burst slice (3,286 reqs, 0 errors, live Prometheus)",
+            [short_lbl(r["controller"]) for r in k8s_rows],
+            [float(r["mean_p99_ms"]) for r in k8s_rows],
+            "ms",
+            os.path.join(charts_dir, "k8s_live_mean_p99_ms.png"),
+        )
+
+    print("Charts generated in:", charts_dir)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate summary charts from results CSVs.")
+    parser.add_argument("--results-dir", default=RESULTS_DIR)
+    parser.add_argument("--charts-dir", default=None)
+    parser.add_argument("--hardware-label", default="RTX 2050")
+    args = parser.parse_args()
+    charts_dir = args.charts_dir or os.path.join(args.results_dir, "charts")
+    generate_all_charts(args.results_dir, charts_dir, hardware_label=args.hardware_label)
 
 
 if __name__ == "__main__":

@@ -3,14 +3,21 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
+import sys
 import threading
 import time
 
-os.environ.setdefault("TORCH_HOME", r"D:\torch-cache" if os.name == "nt" else "/app/.torch-cache")
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from inference.runtime_env import configure_torch_home
+
+configure_torch_home()
 
 from fastapi import FastAPI, HTTPException, Request, Response
 import torch
-from torchvision.models import ResNet50_Weights, resnet50
+from inference.model_registry import load_vision_model
 
 EXPECTED_SHAPE = (1, 3, 224, 224)
 EXPECTED_BYTES = 1 * 3 * 224 * 224 * 4  # float32
@@ -19,9 +26,8 @@ app = FastAPI(title="GPU Model-Server Service")
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-weights = ResNet50_Weights.DEFAULT
-model = resnet50(weights=weights).eval().to(device)
-categories = weights.meta["categories"]
+model_name, model, weights, categories, _ = load_vision_model()
+model = model.to(device)
 
 gpu_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu-model-worker")
 
@@ -125,12 +131,14 @@ def _run_gpu_infer(raw_bytes: bytes):
         inference_gpu_ms = None
         inference_wall_ms = (time.perf_counter() - inf_s) * 1000
 
+    post_s = time.perf_counter()
     probs = torch.nn.functional.softmax(output[0], dim=0)
     top5 = torch.topk(probs, 5)
     predictions = [
         {"class": categories[idx.item()], "confidence": round(score.item() * 100, 2)}
         for score, idx in zip(top5.values, top5.indices)
     ]
+    postprocess_ms = (time.perf_counter() - post_s) * 1000
 
     return predictions, {
         "sync_before_ms": sync_before_ms,
@@ -143,6 +151,7 @@ def _run_gpu_infer(raw_bytes: bytes):
         "transfer_cuda_event_ms": transfer_cuda_event_ms,
         "inference_gpu_ms": inference_gpu_ms,
         "inference_wall_ms": inference_wall_ms,
+        "postprocess_ms": postprocess_ms,
     }
 
 
@@ -157,6 +166,7 @@ def health():
     return {
         "status": "healthy",
         "stage": "gpu_inference",
+        "model_name": model_name,
         "device": str(device),
         "cuda_available": torch.cuda.is_available(),
     }
@@ -227,6 +237,7 @@ async def infer(request: Request):
                 else None
             ),
             "inference_wall_ms": round(m["inference_wall_ms"], 3),
+            "postprocess_ms": round(m["postprocess_ms"], 3),
             "total_ms": round(total_ms, 3),
         },
     }

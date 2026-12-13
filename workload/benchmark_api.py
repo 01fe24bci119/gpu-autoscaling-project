@@ -251,11 +251,14 @@ def run_benchmark(args):
         gpu_utils = [r["gpu_util_pct"] for r in telemetry.rows if isinstance(r["gpu_util_pct"], float)]
         gpu_mems = [r["gpu_mem_used_mb"] for r in telemetry.rows if isinstance(r["gpu_mem_used_mb"], float)]
         gpu_powers = [r["gpu_power_w"] for r in telemetry.rows if isinstance(r["gpu_power_w"], float)]
+        gpu_temps = [r.get("gpu_temp_c") for r in telemetry.rows if isinstance(r.get("gpu_temp_c"), float)]
         sys_cpus = [r["sys_cpu_pct"] for r in telemetry.rows if isinstance(r["sys_cpu_pct"], float)]
         proc_cpus = [r["proc_cpu_pct"] for r in telemetry.rows if isinstance(r["proc_cpu_pct"], float)]
         proc_rss = [r["proc_rss_mb"] for r in telemetry.rows if isinstance(r["proc_rss_mb"], float)]
 
         gpu_power_mean_w = round(statistics.mean(gpu_powers), 3) if gpu_powers else ""
+        gpu_temp_mean_c = round(statistics.mean(gpu_temps), 2) if gpu_temps else ""
+        gpu_temp_max_c = round(max(gpu_temps), 2) if gpu_temps else ""
         gpu_energy_j_per_req = (
             round((statistics.mean(gpu_powers) * wall_elapsed_s) / len(rows), 4)
             if gpu_powers and rows
@@ -297,6 +300,8 @@ def run_benchmark(args):
             "gpu_util_max_pct": round(max(gpu_utils), 2) if gpu_utils else "",
             "gpu_mem_max_mb": round(max(gpu_mems), 2) if gpu_mems else "",
             "gpu_power_mean_w": gpu_power_mean_w,
+            "gpu_temp_mean_c": gpu_temp_mean_c,
+            "gpu_temp_max_c": gpu_temp_max_c,
             "gpu_energy_j_per_req": gpu_energy_j_per_req,
             "gpu_mem_gb_s": gpu_mem_gb_s,
             "sys_cpu_mean_pct": round(statistics.mean(sys_cpus), 2) if sys_cpus else "",

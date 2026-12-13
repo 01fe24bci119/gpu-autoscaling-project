@@ -5,20 +5,26 @@ import http.client
 import io
 import json
 import os
+import sys
 import threading
 import time
 import urllib.parse
 
-os.environ.setdefault("TORCH_HOME", r"D:\torch-cache" if os.name == "nt" else "/app/.torch-cache")
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from inference.runtime_env import configure_torch_home
+
+configure_torch_home()
 
 from fastapi import FastAPI, File, HTTPException, Response, UploadFile
 from PIL import Image
-from torchvision.models import ResNet50_Weights
+from inference.model_registry import load_vision_model
 
 app = FastAPI(title="CPU Preprocessing Service")
 
-weights = ResNet50_Weights.DEFAULT
-transforms = weights.transforms()
+model_name, _, weights, _, transforms = load_vision_model(load_weights_model=False)
 GPU_SERVER_URL = os.environ.get("GPU_SERVER_URL", "http://127.0.0.1:8004/infer")
 _parsed_gpu_url = urllib.parse.urlparse(GPU_SERVER_URL)
 _GPU_HOST = _parsed_gpu_url.hostname or "127.0.0.1"
@@ -93,6 +99,7 @@ def health():
     return {
         "status": "healthy",
         "stage": "cpu_preprocess",
+        "model_name": model_name,
         "gpu_server_url": GPU_SERVER_URL,
     }
 

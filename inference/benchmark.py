@@ -1,11 +1,18 @@
 
+import argparse
 import os
 import sys
 import csv
 import time
 import statistics
 
-os.environ["TORCH_HOME"] = r"D:\torch-cache"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from inference.runtime_env import configure_torch_home
+
+configure_torch_home()
 
 import torch
 from PIL import Image
@@ -23,11 +30,20 @@ def percentile(values, percent):
 
 
 def main():
-    if len(sys.argv) != 2:
-        print('Usage: python benchmark.py "path-to-image"')
-        return
+    parser = argparse.ArgumentParser(description="Direct PyTorch ResNet-50 GPU microbenchmark.")
+    parser.add_argument("image_path", help="Path to sample image")
+    parser.add_argument(
+        "--out",
+        default=os.path.join(ROOT_DIR, "results", "rtx5060ti", "resnet50_benchmark.csv"),
+        help="Output CSV path",
+    )
+    parser.add_argument("--warmup", type=int, default=WARMUP_REQUESTS)
+    parser.add_argument("--requests", type=int, default=MEASURED_REQUESTS)
+    args = parser.parse_args()
 
-    image_path = sys.argv[1]
+    image_path = args.image_path
+    warmup_requests = args.warmup
+    measured_requests = args.requests
 
     if not os.path.isfile(image_path):
         print("ERROR: Image not found:", image_path)
@@ -58,26 +74,26 @@ def main():
         ) * 1000
 
     # Warm-up
-    print(f"Performing {WARMUP_REQUESTS} warm-up requests...")
+    print(f"Performing {warmup_requests} warm-up requests...")
 
     gpu_input = input_tensor.to(device)
 
     with torch.inference_mode():
-        for _ in range(WARMUP_REQUESTS):
+        for _ in range(warmup_requests):
             _ = model(gpu_input)
 
     torch.cuda.synchronize()
 
-    print(f"Measuring {MEASURED_REQUESTS} requests...")
+    print(f"Measuring {measured_requests} requests...")
 
     preprocessing_times = []
     transfer_times = []
     inference_times = []
     total_times = []
 
-    output_file = r"results\laptop_resnet50_benchmark.csv"
+    output_file = args.out
 
-    os.makedirs("results", exist_ok=True)
+    os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
 
     with open(output_file, "w", newline="") as file:
         writer = csv.writer(file)
@@ -93,7 +109,7 @@ def main():
             "gpu_memory_allocated_mb"
         ])
 
-        for request_id in range(1, MEASURED_REQUESTS + 1):
+        for request_id in range(1, measured_requests + 1):
 
             total_start = time.perf_counter()
 
@@ -155,7 +171,7 @@ def main():
             ])
 
             if request_id % 10 == 0:
-                print(f"Completed {request_id}/{MEASURED_REQUESTS}")
+                print(f"Completed {request_id}/{measured_requests}")
 
     print("\nBENCHMARK RESULTS")
     print("-----------------")

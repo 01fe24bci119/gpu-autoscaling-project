@@ -1,0 +1,4 @@
+replicas_g,requests,concurrency,startup_s,wall_s,mu_g_rps,client_mean_ms,client_p50_ms,client_p95_ms,client_p99_ms,inference_gpu_mean_ms,inference_gpu_p99_ms,gpu_util_mean_pct,gpu_util_max_pct,gpu_mem_max_mb,gpu_power_mean_w,gpu_temp_mean_c,gpu_temp_max_c,sys_cpu_mean_pct,gpu_energy_j_per_req
+1,200,4,3.063,1.411,141.78,27.919,27.875,29.272,30.116,6.405,7.194,73.27,87.0,784.0,77.662,52.27,56.0,6.31,0.5477
+2,400,8,3.024,2.775,144.17,54.966,55.216,56.405,57.11,12.036,13.269,56.44,95.0,1345.0,102.949,54.17,58.0,11.72,0.7141
+3,600,12,3.54,4.142,144.86,82.098,82.631,83.811,84.228,17.669,19.698,71.52,95.0,1906.0,113.899,57.32,61.0,17.96,0.7862

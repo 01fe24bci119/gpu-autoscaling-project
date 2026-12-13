@@ -1,0 +1,7 @@
+profile,trace,trace_source,policy,slo_violation_rate,p95_latency_ms,p99_latency_ms,mean_p99_ms,mean_throughput_rps,gpu_energy_j_per_req,gpu_mem_gb_s,cpu_core_s,mean_g,max_g,mean_c,max_c,mean_nodes,max_nodes,node_scale_ups,mean_gpu_util_pct,gpu_efficiency_rps_per_g,scaling_actions,scale_up_events,mean_scaling_delay_s
+rtx5060ti,azure_real_2019,azure_functions_2019_d01,HPA,0.511,18302.13,20630.82,5049.69,515.14,0.2877,329.95,229.77,6.05,7,2.38,4,1.7,2,1,84.21,99.96,60,35,3.0
+rtx5060ti,azure_real_2019,azure_functions_2019_d01,KEDA,0.3848,23490.47,30036.26,3883.47,515.55,0.3419,509.15,230.05,6.74,18,3.19,12,2.43,3,3,69.46,114.58,46,79,8.95
+rtx5060ti,azure_real_2019,azure_functions_2019_d01,PointHeadroom,0.4586,23490.85,30098.2,4881.17,515.15,0.3155,353.32,229.77,5.68,7,2.17,3,2.05,3,4,78.41,124.2,45,44,13.52
+rtx5060ti,azure_real_2019,azure_functions_2019_d01,IndependentQuantile,0.4806,23490.85,30098.2,4916.54,515.51,0.2985,342.09,229.77,5.68,7,1.93,3,1.8,2,1,82.15,124.25,34,23,7.48
+rtx5060ti,azure_real_2019,azure_functions_2019_d01,MagicScalerStyle,0.3516,23504.0,30084.18,4063.99,515.24,0.3361,464.99,229.77,6.13,13,2.08,3,2.37,3,3,70.65,119.81,95,144,7.73
+rtx5060ti,azure_real_2019,azure_functions_2019_d01,TwoTimescaleJoint,0.3164,23490.85,30071.03,3965.06,515.13,0.3237,531.44,229.77,8.06,13,2.54,4,2.37,3,3,66.59,104.8,77,90,8.27

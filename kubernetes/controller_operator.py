@@ -2,6 +2,7 @@
 
 import argparse
 from collections import deque
+import csv
 import json
 import os
 import sys
@@ -25,6 +26,13 @@ sys.path = _saved_path
 if ROOT_DIR not in sys.path:
     sys.path.append(ROOT_DIR)
 
+from autoscaling.baselines import (
+    IndependentQuantilePolicy,
+    KEDAPolicy,
+    MagicScalerStylePolicy,
+    PointHeadroomPolicy,
+    ReactiveHPAPolicy,
+)
 from autoscaling.controller import ClusterSpec, TwoTimescaleJointController
 from prediction.forecaster import JointConformalForecaster, load_trace_arrays
 
@@ -55,6 +63,7 @@ class JointAutoscalingOperator:
         spec: ClusterSpec,
         fc_slow: JointConformalForecaster,
         fc_fast: JointConformalForecaster,
+        policy_name: str = "TwoTimescaleJoint",
         dry_run: bool = False,
     ):
         self.namespace = namespace
@@ -62,7 +71,15 @@ class JointAutoscalingOperator:
         self.gpu_deploy = gpu_deploy
         self.prom_url = prom_url
         self.spec = spec
+        self.policy_name = policy_name
         self.controller = TwoTimescaleJointController(spec)
+        self.baselines = {
+            "HPA": ReactiveHPAPolicy(spec),
+            "KEDA": KEDAPolicy(spec),
+            "PointHeadroom": PointHeadroomPolicy(spec),
+            "IndependentQuantile": IndependentQuantilePolicy(spec),
+            "MagicScalerStyle": MagicScalerStylePolicy(spec),
+        }
         self.fc_slow = fc_slow
         self.fc_fast = fc_fast
         self.dry_run = dry_run
@@ -94,7 +111,14 @@ class JointAutoscalingOperator:
         self.apps_v1.patch_namespaced_deployment_scale(name, self.namespace, body)
         print(f"[K8S] scaled {self.namespace}/{name} -> {replicas}")
 
-    def reconcile_once(self, obs_cpu: float, obs_gpu: float, obs_phr: float, step_idx: int):
+    def reconcile_once(
+        self,
+        obs_cpu: float,
+        obs_gpu: float,
+        obs_phr: float,
+        step_idx: int,
+        obs_queue: float = 0.0,
+    ):
         self.hist_cpu.append(obs_cpu)
         self.hist_gpu.append(obs_gpu)
         self.hist_phr.append(obs_phr)
@@ -124,35 +148,54 @@ class JointAutoscalingOperator:
         cur_g = self.get_replicas(self.gpu_deploy)
         cur_c = self.get_replicas(self.cpu_deploy)
 
-        # Stage 1 (slow GPU timescale): run every L_c steps or on GPU boundary
-        new_g = cur_g
-        if step_idx % max(1, self.spec.l_c_sec) == 0:
-            new_g = self.controller.decide_stage1_gpu(
-                slow_pred["point_cpu"],
-                slow_pred["point_gpu"],
-                slow_pred["upper_cpu"],
-                slow_pred["upper_gpu"],
-                cur_g,
+        if self.policy_name == "TwoTimescaleJoint":
+            # Stage 1 (slow GPU timescale): run every L_c steps or on GPU boundary
+            new_g = cur_g
+            if step_idx % max(1, self.spec.l_c_sec) == 0:
+                new_g = self.controller.decide_stage1_gpu(
+                    slow_pred["point_cpu"],
+                    slow_pred["point_gpu"],
+                    slow_pred["upper_cpu"],
+                    slow_pred["upper_gpu"],
+                    cur_g,
+                )
+            # Stage 2 (fast CPU correction): every step given committed g
+            new_c = self.controller.decide_stage2_cpu(
+                new_g,
+                fast_pred["point_cpu"],
+                fast_pred["point_gpu"],
+                fast_pred["upper_cpu"],
             )
-            if new_g != cur_g:
-                self.scale_deployment(self.gpu_deploy, new_g)
+        else:
+            state = {
+                "cur_g": cur_g,
+                "cur_c": cur_c,
+                "obs_cpu": obs_cpu,
+                "obs_gpu": obs_gpu,
+                "queue_len": obs_queue,
+                "point_cpu_fast": fast_pred["point_cpu"],
+                "point_gpu_slow": slow_pred["point_gpu"],
+                "upper_gpu_slow": slow_pred["upper_gpu"],
+                "uncal_up_cpu_slow": slow_pred["uncal_up_cpu"],
+                "uncal_up_gpu_slow": slow_pred["uncal_up_gpu"],
+            }
+            new_g, new_c = self.baselines[self.policy_name].step(state)
 
-        # Stage 2 (fast CPU correction): every step given committed g
-        new_c = self.controller.decide_stage2_cpu(
-            new_g,
-            fast_pred["point_cpu"],
-            fast_pred["point_gpu"],
-            fast_pred["upper_cpu"],
-        )
+        if new_g != cur_g:
+            self.scale_deployment(self.gpu_deploy, new_g)
         if new_c != cur_c:
             self.scale_deployment(self.cpu_deploy, new_c)
         return new_g, new_c
 
-    def run_loop(self, interval_s: float = 1.0, max_steps: int | None = None):
+    def run_loop(self, interval_s: float = 1.0, max_steps: int | None = None, log_csv: str | None = None):
         step = 0
+        history = []
         while max_steps is None or step < max_steps:
             obs_gpu = query_prometheus_scalar(
                 self.prom_url, 'sum(rate(inference_requests_total[10s]))', default=20.0
+            )
+            obs_pre_rps = query_prometheus_scalar(
+                self.prom_url, 'sum(rate(preprocess_requests_total[10s]))', default=obs_gpu
             )
             obs_cpu = query_prometheus_scalar(
                 self.prom_url, 'sum(rate(preprocess_work_units_total[10s]))', default=obs_gpu * 1.5
@@ -160,9 +203,24 @@ class JointAutoscalingOperator:
             obs_phr = query_prometheus_scalar(
                 self.prom_url, 'avg(preprocess_highres_ratio)', default=0.15
             )
-            self.reconcile_once(obs_cpu, obs_gpu, obs_phr, step)
+            obs_queue = max(0.0, obs_pre_rps - obs_gpu)
+            res = self.reconcile_once(obs_cpu, obs_gpu, obs_phr, step, obs_queue=obs_queue)
+            history.append({
+                "step": step,
+                "obs_cpu": round(obs_cpu, 3),
+                "obs_gpu": round(obs_gpu, 3),
+                "obs_phr": round(obs_phr, 4),
+                "target_g": res[0] if res else "",
+                "target_c": res[1] if res else "",
+            })
             step += 1
             time.sleep(interval_s)
+        if log_csv and history:
+            os.makedirs(os.path.dirname(log_csv) or ".", exist_ok=True)
+            with open(log_csv, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=list(history[0].keys()))
+                w.writeheader()
+                w.writerows(history)
 
 
 def main():
@@ -172,11 +230,19 @@ def main():
     parser.add_argument("--gpu-deploy", default="gpu-model-server")
     parser.add_argument("--prom-url", default="http://prometheus-operated.monitoring:9090")
     parser.add_argument("--train-trace", default=os.path.join(ROOT_DIR, "data", "workloads", "azure_like_trace.csv"))
+    parser.add_argument("--profile", choices=["rtx2050", "rtx5060ti"], default="rtx2050")
+    parser.add_argument(
+        "--policy",
+        choices=["TwoTimescaleJoint", "HPA", "KEDA", "PointHeadroom", "IndependentQuantile", "MagicScalerStyle"],
+        default="TwoTimescaleJoint",
+    )
+    parser.add_argument("--max-steps", type=int, default=None)
+    parser.add_argument("--log-csv", default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--smoke-test", action="store_true", help="Run offline dry-run reconciliation check")
     args = parser.parse_args()
 
-    spec = ClusterSpec()
+    spec = ClusterSpec.rtx5060ti() if args.profile == "rtx5060ti" else ClusterSpec()
     w_cpu, w_gpu, p_hr, _ = load_trace_arrays(args.train_trace)
     fc_slow = JointConformalForecaster(horizon=spec.l_g_sec, lag=10, epsilon=0.05).fit(w_cpu, w_gpu, p_hr)
     fc_fast = JointConformalForecaster(horizon=spec.l_c_sec, lag=10, epsilon=0.05).fit(w_cpu, w_gpu, p_hr)
@@ -189,6 +255,7 @@ def main():
         spec,
         fc_slow,
         fc_fast,
+        policy_name=args.policy,
         dry_run=args.dry_run or args.smoke_test,
     )
     if args.smoke_test:
@@ -197,7 +264,7 @@ def main():
             if res is not None:
                 print(f"step={i} decision (g, c)={res}")
     else:
-        op.run_loop()
+        op.run_loop(max_steps=args.max_steps, log_csv=args.log_csv)
 
 
 if __name__ == "__main__":
