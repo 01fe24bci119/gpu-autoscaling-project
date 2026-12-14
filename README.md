@@ -8,7 +8,7 @@
 
 ---
 
-## 1. What Is This Project About? (Plain-English Story)
+## 1. What Is This Project About? 
 
 Imagine uploading a photo to an AI app (for example, to identify an object in an image). Behind the scenes, two completely different computer chips do the work in order:
 
